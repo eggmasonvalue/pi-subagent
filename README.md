@@ -285,14 +285,23 @@ Child models are also configured separately from the main agent's. The model you
 At delegation time, the zero-argument `subagent_models` tool serves the permitted models, their Pi-validated thinking levels with cached benchmark scores, your per-model descriptions, and the subagent defaults—instantly from local state, with no external lookups and without injecting the catalog into every system prompt:
 
 ```text
-Defaults: github-copilot/gpt-6.1-terra, thinking high.
+Defaults: github-copilot/gpt-6.1-terra, thinking medium.
 Pass a model id below as subagent.model and one of its levels as subagent.thinking. Scores: Artificial Analysis intelligence index (0-100, higher is better) and relative USD per benchmark task.
 
-github-copilot/gpt-6.1-terra [1.1M ctx]: Fast, disciplined coder; low agency.
+github-copilot/gpt-6-luna [1M ctx]
+  low (9.7, $0.0051)
+
+github-copilot/claude-haiku-5.5 [1M ctx]
+  low (18.6, $0.04)
+
+github-copilot/gpt-6.1-terra [1.1M ctx]
   low (29.4, $0.07) · medium (38.1, $0.17) · high (42.5, $0.26)
 
-github-copilot/claude-opus-5.5 [1M ctx]: High agency; use for ambiguous architecture or judgment calls.
-  high (51.8, $3.46) · max (59.1, $10.04)
+github-copilot/gpt-6.1-sol [1.1M ctx]
+  low (34.8, $0.16) · medium (46.4, $0.36) · xhigh (52.4, $0.76)
+
+github-copilot/gemini-4-neon [1M ctx]: Strong at out-of-distribution ideas and creative exploration; use when OpenAI models get tunnel-visioned.
+  high (59.8, $3.74)
 ```
 
 The parent should normally call `subagent_models` once when model choice matters and reuse the result. In the TUI, its row collapses to a one-line summary with any configuration issues; expand it to see the full catalog.
@@ -314,17 +323,20 @@ Run `/subagent-models` inside Pi to curate your subagent policy from live data w
 
 You can also edit the `subagent` key directly in Pi's `settings.json` (`~/.pi/agent/settings.json`, or a trusted project's `.pi/settings.json`):
 
-```jsonc
+```json
 {
   "subagent": {
-    "defaultModel": "github-copilot/gpt-6-luna",
-    "defaultThinking": "high",
+    "defaultModel": "github-copilot/gpt-6.1-terra",
+    "defaultThinking": "medium",
     "models": {
-      "github-copilot/gpt-6-luna": {
-        "thinking": ["medium", "high", "max"],
-        "description": "Small and fast. Use medium only for handyman tasks."
-      },
-      "github-copilot/gpt-6.1-sol": { "thinking": ["medium", "high"] },
+      "github-copilot/gpt-6-luna": { "thinking": ["low"] },
+      "github-copilot/claude-haiku-5.5": { "thinking": ["low"] },
+      "github-copilot/gpt-6.1-terra": { "thinking": ["low", "medium", "high"] },
+      "github-copilot/gpt-6.1-sol": { "thinking": ["low", "medium", "xhigh"] },
+      "github-copilot/gemini-4-neon": {
+        "thinking": ["high"],
+        "description": "Strong at out-of-distribution ideas and creative exploration; use when OpenAI models get tunnel-visioned."
+      }
     }
   }
 }
