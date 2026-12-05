@@ -40,7 +40,8 @@
   "pi": {
     "extensions": [
       "extensions/subagent/index.ts"
-    ]
+    ],
+    "image": "https://raw.githubusercontent.com/eggmasonvalue/pi-subagent/main/docs/frontier-chart.png"
   },
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",
