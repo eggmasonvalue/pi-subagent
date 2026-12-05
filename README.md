@@ -300,7 +300,7 @@ github-copilot/gpt-6.1-terra [1.1M ctx]
 github-copilot/gpt-6.1-sol [1.1M ctx]
   low (34.8, $0.16) · medium (46.4, $0.36) · xhigh (52.4, $0.76)
 
-github-copilot/gemini-4-neon [1M ctx]: Strong at out-of-distribution ideas and creative exploration; use when OpenAI models get tunnel-visioned.
+github-copilot/gemini-4-neon [1M ctx]: Strong at out-of-distribution ideas and creative exploration; use when Sol gets tunnel-visioned.
   high (59.8, $3.74)
 ```
 
@@ -335,7 +335,7 @@ You can also edit the `subagent` key directly in Pi's `settings.json` (`~/.pi/ag
       "github-copilot/gpt-6.1-sol": { "thinking": ["low", "medium", "xhigh"] },
       "github-copilot/gemini-4-neon": {
         "thinking": ["high"],
-        "description": "Strong at out-of-distribution ideas and creative exploration; use when OpenAI models get tunnel-visioned."
+        "description": "Strong at out-of-distribution ideas and creative exploration; use when Sol gets tunnel-visioned."
       }
     }
   }
