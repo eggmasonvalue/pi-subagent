@@ -7,7 +7,8 @@ import * as path from "node:path";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { getSupportedThinkingLevels, type Model } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext, ScopedModel } from "@earendil-works/pi-coding-agent";
-import { agentDir, type Benchmarks, benchmarksPath, formatCost, readBenchmarks, writeBenchmarks } from "./benchmarks.ts";
+import { agentDir, type Benchmarks, benchmarksPath, formatCost, frontierChartPath, readBenchmarks, writeBenchmarks } from "./benchmarks.ts";
+import { buildChartData, type FrontierChartData, writeFrontierChart } from "./frontier-chart.ts";
 import { parsePolicy, type Policy, policyIssues } from "./policy.ts";
 import { type Fetch, refresh, type RefreshResult, SOURCES, type Target } from "./refresh-benchmarks.ts";
 
@@ -16,12 +17,17 @@ const REFRESH_SUBCOMMAND = "refresh-benchmarks";
 
 const CURATION_INSTRUCTIONS = [
 	"## How to work with the user",
-	"1. Present a concise summary of the global Pareto frontier and per-model curves first. Do not edit `settings.json` until the user confirms their choices.",
+	"1. **Present the data and your initial proposal visually in the frontier chart artifact—do NOT dump the raw benchmark scores as a wall of text in chat.**",
+	'   - Form a concrete initial proposal (kept/added models, 1–3 non-redundant Pi-supported thinking levels per model, `defaultModel`, `defaultThinking`, and concise qualitative `description`s).',
+	'   - Update the `<script id="proposal" type="application/json">` block near the top of the frontier chart HTML file (between `<!-- PROPOSAL_START -->` and `<!-- PROPOSAL_END -->`) with your proposal JSON:',
+	'     `{ "summary": "1–2 sentence rationale", "defaultModel": "provider/id", "defaultThinking": "level", "models": { "provider/id": { "thinking": ["level"], "description": "non-benchmark traits" } } }`',
+	"   - Open the chart in the user's browser using the open command listed above (and include the file path in chat in case opening fails).",
+	"   - Keep your chat message to a crisp 3–5 bullet rationale of the proposal, then ask the user how they want to refine it. Do not edit `settings.json` until the user confirms.",
 	"2. Separate the two decisions:",
 	"   - **Models (qualitative + personal knowledge):** Within the same model family, globally dominated models/levels are strong prune candidates. Across families, never auto-drop a globally dominated model—ask whether the user wants it for non-benchmark traits (agency, OOD creativity, coding reliability, speed, or billing/quota model).",
 	"   - **Thinking levels (benchmark-informed):** For each kept model, suggest 1–3 distinct, non-redundant tiers from its Pi-supported levels above (usually dropping same-model dominated levels). Note that AA `$` reflects pay-per-token API cost; on flat/per-request plans (e.g. Copilot), higher thinking trades latency and rate-limit budget rather than per-request multiplier.",
 	"3. Draft concise per-model `description` strings capturing only non-benchmark tendencies (when to delegate to this model over others). Do not repeat AA scores or costs—`subagent_models` already shows them.",
-	"4. Agree on `defaultModel` and `defaultThinking`.",
+	'4. Agree on `defaultModel` and `defaultThinking`. If the user refines the proposal before confirming, update the `<script id="proposal">` block in the chart file too so it stays in sync.',
 	'5. Once confirmed, edit only the `"subagent"` key in `settings.json` (preserving all other keys and valid JSON; use only Pi-supported thinking levels listed above), then remind the user to run `/reload` (`benchmarks.json` is already updated, so no second refresh is needed).',
 ].join("\n");
 
@@ -73,8 +79,16 @@ export interface ModelsCommandDeps {
 	fetcher?: Fetch;
 	readBenchmarks?: () => Benchmarks;
 	writeBenchmarks?: (benchmarks: Benchmarks) => void;
+	writeFrontierChart?: (file: string, data: FrontierChartData) => void;
 	agentDir?: () => string;
 	benchmarksPath?: () => string;
+	frontierChartPath?: () => string;
+}
+
+export function openFileCommand(filePath: string, platform: NodeJS.Platform = process.platform): string {
+	if (platform === "win32") return `powershell.exe -NoProfile -Command "Start-Process -FilePath '${filePath.replace(/'/g, "''")}'"`;
+	const quoted = `'${filePath.replace(/'/g, "'\\''")}'`;
+	return platform === "darwin" ? `open ${quoted}` : `xdg-open ${quoted}`;
 }
 
 const modelId = (model: Pick<Model<any>, "provider" | "id">): string => `${model.provider}/${model.id}`;
@@ -265,6 +279,8 @@ export interface CurationPromptInput {
 	userSettingsFile: string;
 	projectSettingsFile: string;
 	cacheFile: string;
+	chartFile?: string;
+	openChartCommand?: string;
 	rawSubagent: unknown;
 	policyError?: string;
 	issues: string[];
@@ -282,6 +298,10 @@ export function buildCurationPrompt(input: CurationPromptInput): string {
 		`Project settings (only if the user asks for a project override): ${input.projectSettingsFile}`,
 		`Benchmark cache (already updated with all probed scores below): ${input.cacheFile}`,
 	];
+	if (input.chartFile) {
+		lines.push(`Frontier chart artifact (already populated with all probed scores; edit its \`<script id="proposal">\` JSON block with your proposal and open it): ${input.chartFile}`);
+		if (input.openChartCommand) lines.push(`Open chart in browser: \`${input.openChartCommand}\``);
+	}
 
 	if (input.policyError) {
 		lines.push("", `Current subagent policy is invalid: ${input.policyError}`);
@@ -384,8 +404,10 @@ export function registerModelsCommand(pi: ExtensionAPI, deps: ModelsCommandDeps 
 	const fetcher = deps.fetcher ?? fetch;
 	const loadBenchmarks = deps.readBenchmarks ?? (() => readBenchmarks());
 	const saveBenchmarks = deps.writeBenchmarks ?? ((benchmarks: Benchmarks) => writeBenchmarks(benchmarks));
+	const saveChart = deps.writeFrontierChart ?? writeFrontierChart;
 	const getAgentDir = deps.agentDir ?? agentDir;
 	const getBenchmarksPath = deps.benchmarksPath ?? benchmarksPath;
+	const getChartPath = deps.frontierChartPath ?? frontierChartPath;
 
 	let latestCtx: ExtensionContext | undefined;
 	pi.on("session_start", (_event, ctx) => {
@@ -510,15 +532,24 @@ export function registerModelsCommand(pi: ExtensionAPI, deps: ModelsCommandDeps 
 				}
 			}
 
+			const analysis = analyzeBenchmarks(candidates, benchmarks);
+			let chartFile: string | undefined;
+			if (candidates.length > 0) {
+				chartFile = getChartPath();
+				saveChart(chartFile, buildChartData(analysis, policy));
+			}
+
 			const candidateIds = new Set(candidates.map((candidate) => candidate.id));
 			const prompt = buildCurationPrompt({
 				userSettingsFile: path.join(getAgentDir(), "settings.json"),
 				projectSettingsFile: path.join(ctx.cwd, ".pi", "settings.json"),
 				cacheFile: getBenchmarksPath(),
+				chartFile,
+				openChartCommand: chartFile ? openFileCommand(chartFile) : undefined,
 				rawSubagent,
 				policyError,
 				issues: policyError ? [] : policyIssues(policy, ctx.modelRegistry),
-				analysis: analyzeBenchmarks(candidates, benchmarks),
+				analysis,
 				unknownConfigured,
 				otherAvailable: available.filter((model) => !candidateIds.has(modelId(model))),
 				userNote: parsed.userNote,

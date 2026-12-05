@@ -4,7 +4,7 @@
 
 ### Added
 
-- `/subagent-models [models or notes]`: probes Pi's live model registry for exact supported thinking levels across `subagent.models`, `scopedModels` (`enabledModels`), and any extra models you pass, fetches fresh Artificial Analysis benchmarks in parallel, updates `benchmarks.json`, and hands the global Pareto frontier and per-model thinking curves to the agent to curate models, thinking levels, per-model `description`s, and `settings.json` with you.
+- `/subagent-models [models or notes]`: probes Pi's live model registry for exact supported thinking levels across `subagent.models`, `scopedModels` (`enabledModels`), and any extra models you pass, fetches fresh Artificial Analysis benchmarks in parallel, updates `benchmarks.json`, generates an interactive Pareto frontier + proposal HTML chart (`~/.pi/agent/pi-subagent/frontier.html`), and hands the data to the agent to plot its proposal and refine models, thinking levels, per-model `description`s, and `settings.json` with you.
 - `/subagent-models refresh-benchmarks [models...]`: refreshes `benchmarks.json` in-process for configured (or named) models without starting an agent turn or requiring `bun`.
 
 ### Changed

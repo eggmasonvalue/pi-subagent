@@ -15,6 +15,7 @@ export type Benchmarks = Record<string, Record<string, LevelBenchmarks>>;
 // Standalone scripts cannot rely on Pi's getAgentDir(), so this mirrors it.
 export const agentDir = (): string => process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent");
 export const benchmarksPath = (): string => path.join(agentDir(), "pi-subagent", "benchmarks.json");
+export const frontierChartPath = (): string => path.join(agentDir(), "pi-subagent", "frontier.html");
 
 export function readBenchmarks(file = benchmarksPath()): Benchmarks {
 	try {

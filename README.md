@@ -307,7 +307,7 @@ Run `/subagent-models` inside Pi to curate your subagent policy from live data w
 /subagent-models refresh-benchmarks
 ```
 
-- `/subagent-models [models or notes]` collects your current `subagent.models`, `enabledModels` (`scopedModels`), and any models you name, fetches fresh Artificial Analysis scores across every Pi-supported thinking level in parallel, updates `benchmarks.json`, and hands the global Pareto frontier and per-model curves to the agent. You decide which models to keep (pruning dominated siblings within a family, keeping cross-family models for traits benchmarks miss), pick 1–3 non-redundant thinking tiers per model, write concise non-benchmark `description`s, let the agent update `settings.json`, and run `/reload`.
+- `/subagent-models [models or notes]` collects your current `subagent.models`, `enabledModels` (`scopedModels`), and any models you name, fetches fresh Artificial Analysis scores across every Pi-supported thinking level in parallel, updates `benchmarks.json`, writes an interactive Pareto frontier chart to `~/.pi/agent/pi-subagent/frontier.html`, and hands the analysis to the agent. The agent plots its initial proposal onto the chart and opens it in your browser so you can visually inspect the frontier and thinking curves, refine models, thinking levels, and per-model `description`s, let the agent update `settings.json`, and run `/reload`.
 - `/subagent-models refresh-benchmarks [models...]` refreshes `benchmarks.json` in-process for your configured models (or only the named models) without starting an agent turn.
 
 You can also edit the `subagent` key directly in Pi's `settings.json` (`~/.pi/agent/settings.json`, or a trusted project's `.pi/settings.json`):
@@ -457,6 +457,7 @@ pi-subagent/
         ├── policy.ts              settings.json model policy and catalog
         ├── viewer.ts              /subagents browser
         ├── models-command.ts      /subagent-models curation and refresh command
+        ├── frontier-chart.ts      interactive Pareto frontier HTML/SVG chart
         ├── benchmarks.ts          benchmark cache
         └── refresh-benchmarks.ts  benchmark refresh script
 ```

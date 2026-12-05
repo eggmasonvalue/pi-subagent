@@ -6,6 +6,7 @@ import {
   buildCurationPrompt,
   collectCandidates,
   formatRefreshSummary,
+  openFileCommand,
   parseArgs,
   registerModelsCommand,
 } from "../extensions/subagent/models-command.ts";
@@ -120,6 +121,8 @@ test("buildCurationPrompt includes frontier, per-model curves, stale models, and
     userSettingsFile: "/home/user/.pi/agent/settings.json",
     projectSettingsFile: "/repo/.pi/settings.json",
     cacheFile: "/home/user/.pi/agent/pi-subagent/benchmarks.json",
+    chartFile: "/home/user/.pi/agent/pi-subagent/frontier.html",
+    openChartCommand: "xdg-open '/home/user/.pi/agent/pi-subagent/frontier.html'",
     rawSubagent: { models: { "github-copilot/gpt-6-luna": { thinking: ["medium"] } } },
     issues: ['"github-copilot/retired" is not known to Pi.'],
     analysis,
@@ -128,6 +131,9 @@ test("buildCurationPrompt includes frontier, per-model curves, stale models, and
     userNote: "keep neon for OOD ideas",
   });
 
+  assert.match(prompt, /Frontier chart artifact.*frontier\.html/);
+  assert.match(prompt, /Open chart in browser: `xdg-open/);
+  assert.match(prompt, /do NOT dump the raw benchmark scores as a wall of text/);
   assert.match(prompt, /Global Pareto frontier/);
   assert.match(prompt, /github-copilot\/gpt-6-luna\/medium \* — AA 18\.4, \$0\.04/);
   assert.match(prompt, /Current description: Fast handyman/);
@@ -187,10 +193,11 @@ test("/subagent-models refresh-benchmarks updates benchmarks.json in-process usi
   assert.equal(statuses.at(-1), undefined);
 });
 
-test("/subagent-models probes all Pi-supported levels, saves benchmarks, and hands off to the agent", async () => {
+test("/subagent-models probes all Pi-supported levels, saves benchmarks and chart, and hands off to the agent", async () => {
   let command: any;
   let sessionStart: any;
   let saved: Benchmarks | undefined;
+  let savedChart: { file: string; data: any } | undefined;
   const sent: Array<[string, any]> = [];
 
   const pages: Record<string, string> = {
@@ -214,8 +221,10 @@ test("/subagent-models probes all Pi-supported levels, saves benchmarks, and han
     fetcher,
     readBenchmarks: () => ({}),
     writeBenchmarks: (benchmarks) => { saved = benchmarks; },
+    writeFrontierChart: (file, data) => { savedChart = { file, data }; },
     agentDir: () => "/agent",
     benchmarksPath: () => "/agent/pi-subagent/benchmarks.json",
+    frontierChartPath: () => "/agent/pi-subagent/frontier.html",
   });
 
   const ctx = {
@@ -241,8 +250,11 @@ test("/subagent-models probes all Pi-supported levels, saves benchmarks, and han
 
   assert.equal(saved?.["github-copilot/gpt-6-luna"]?.max?.artificialAnalysis?.intelligence, 27.86);
   assert.equal(saved?.["github-copilot/gpt-6.2-sol"]?.max?.artificialAnalysis?.intelligence, 57.26);
+  assert.equal(savedChart?.file, "/agent/pi-subagent/frontier.html");
+  assert.equal(savedChart?.data.models.length, 2);
   assert.equal(sent.length, 1);
   assert.deepEqual(sent[0][1], { deliverAs: "followUp" });
+  assert.match(sent[0][0], /Frontier chart artifact.*\/agent\/pi-subagent\/frontier\.html/);
   assert.match(sent[0][0], /github-copilot\/gpt-6-luna\/low — AA 9\.7, \$0\.0051/);
   assert.match(sent[0][0], /github-copilot\/gpt-6\.2-sol\/max — AA 57\.3, \$1\.01/);
   assert.match(sent[0][0], /## User note\ncoding focus/);
@@ -290,6 +302,15 @@ test("/subagent-models prompts for models when neither policy nor enabledModels 
   assert.equal(sent.length, 1);
   assert.match(sent[0], /No candidate models probed yet/);
   assert.match(sent[0], /github-copilot\/gpt-6-luna \(off, low, medium, high, xhigh, max\)/);
+});
+
+test("openFileCommand formats cross-platform browser launch commands safely", () => {
+  assert.equal(
+    openFileCommand("C:\\Users\\O'Brien\\.pi\\frontier.html", "win32"),
+    `powershell.exe -NoProfile -Command "Start-Process -FilePath 'C:\\Users\\O''Brien\\.pi\\frontier.html'"`,
+  );
+  assert.equal(openFileCommand("/tmp/frontier.html", "darwin"), "open '/tmp/frontier.html'");
+  assert.equal(openFileCommand("/tmp/frontier.html", "linux"), "xdg-open '/tmp/frontier.html'");
 });
 
 test("formatRefreshSummary condenses counts and warnings", () => {
