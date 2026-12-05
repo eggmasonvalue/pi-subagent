@@ -18,15 +18,15 @@ const REFRESH_SUBCOMMAND = "refresh-benchmarks";
 const CURATION_INSTRUCTIONS = [
 	"## How to work with the user",
 	"1. **Present the data and your initial proposal visually in the frontier chart artifact—do NOT dump the raw benchmark scores as a wall of text in chat.**",
-	'   - Form a concrete initial proposal (kept/added models, 1–3 non-redundant Pi-supported thinking levels per model, `defaultModel`, `defaultThinking`, and concise qualitative `description`s).',
+	"   - Form a concrete initial proposal (kept/added models, 1–3 non-redundant Pi-supported thinking levels per model, `defaultModel`, and `defaultThinking`).",
 	'   - Update the `<script id="proposal" type="application/json">` block near the top of the frontier chart HTML file (between `<!-- PROPOSAL_START -->` and `<!-- PROPOSAL_END -->`) with your proposal JSON:',
-	'     `{ "summary": "1–2 sentence rationale", "defaultModel": "provider/id", "defaultThinking": "level", "models": { "provider/id": { "thinking": ["level"], "description": "non-benchmark traits" } } }`',
+	'     `{ "summary": "1–2 sentence rationale", "defaultModel": "provider/id", "defaultThinking": "level", "models": { "provider/id": { "thinking": ["level"] } } }` (only include `"description"` if copied verbatim from the user\'s existing `settings.json` or explicitly provided by the user).',
 	"   - Open the chart in the user's browser using the open command listed above (and include the file path in chat in case opening fails).",
 	"   - Keep your chat message to a crisp 3–5 bullet rationale of the proposal, then ask the user how they want to refine it. Do not edit `settings.json` until the user confirms.",
 	"2. Separate the two decisions:",
 	"   - **Models (qualitative + personal knowledge):** Within the same model family, globally dominated models/levels are strong prune candidates. Across families, never auto-drop a globally dominated model—ask whether the user wants it for non-benchmark traits (agency, OOD creativity, coding reliability, speed, or billing/quota model).",
 	"   - **Thinking levels (benchmark-informed):** For each kept model, suggest 1–3 distinct, non-redundant tiers from its Pi-supported levels above (usually dropping same-model dominated levels). Note that AA `$` reflects pay-per-token API cost; on flat/per-request plans (e.g. Copilot), higher thinking trades latency and rate-limit budget rather than per-request multiplier.",
-	"3. Draft concise per-model `description` strings capturing only non-benchmark tendencies (when to delegate to this model over others). Do not repeat AA scores or costs—`subagent_models` already shows them.",
+	"3. **Do NOT invent, add, or rewrite `description` strings.** `description` is a human-only escape hatch for qualitative tendencies benchmarks don't capture. Keep existing `description`s verbatim and omit `description` on newly added models unless the user explicitly gives you text to record (never repeat AA scores or costs in `description`—`subagent_models` already shows them).",
 	'4. Agree on `defaultModel` and `defaultThinking`. If the user refines the proposal before confirming, update the `<script id="proposal">` block in the chart file too so it stays in sync.',
 	'5. Once confirmed, edit only the `"subagent"` key in `settings.json` (preserving all other keys and valid JSON; use only Pi-supported thinking levels listed above), then remind the user to run `/reload` (`benchmarks.json` is already updated, so no second refresh is needed).',
 ].join("\n");

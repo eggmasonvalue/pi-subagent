@@ -141,7 +141,8 @@ test("buildCurationPrompt includes frontier, per-model curves, stale models, and
   assert.match(prompt, /Other available Pi models.*github-copilot\/claude-opus-5\.5/);
   assert.match(prompt, /## User note\nkeep neon for OOD ideas/);
   assert.match(prompt, /Do not edit `settings\.json` until the user confirms/);
-  assert.match(prompt, /Do not repeat AA scores or costs/);
+  assert.match(prompt, /Do NOT invent, add, or rewrite `description` strings/);
+  assert.match(prompt, /never repeat AA scores or costs/);
 });
 
 test("/subagent-models refresh-benchmarks updates benchmarks.json in-process using Pi's exact top effort", async () => {
