@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.1.2] - 2026-12-05
+
+### Fixed
+
+- `/subagents` now hides tool output by default. Press `Ctrl+O` (or your configured tool-output shortcut) to show or hide it.
+
 ## [3.1.0] - 2026-12-05
 
 ### Added

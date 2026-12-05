@@ -102,7 +102,7 @@ test("transcript renders a child session, strips terminal sequences, and tails a
   const child = __testing.listChildren([callsEntry(["call"])], runs)[0];
   const tui: any = { terminal: { rows: 40 }, requestRender() {} };
   const theme: any = { fg: (_color: string, text: string) => text, bold: (text: string) => text };
-  const keybindings: any = { matches: () => false, getKeys: (id: string) => (id === "app.tools.expand" ? ["ctrl+o"] : []) };
+  const keybindings: any = { matches: (data: string, id: string) => data === "\x0f" && id === "app.tools.expand", getKeys: (id: string) => (id === "app.tools.expand" ? ["ctrl+o"] : []) };
   const deps: any = { runs, toolDefinitions: {} };
   const transcript = new __testing.Transcript(child, tui, theme, keybindings, deps, directory, () => {});
   t.after(() => transcript.dispose());
@@ -110,11 +110,17 @@ test("transcript renders a child session, strips terminal sequences, and tails a
   const first = transcript.render(100).join("\n");
   assert.match(first, /scout/);
   assert.match(first, /inspect the repo/);
-  assert.match(first, /README\.md/);
+  assert.match(first, /bash · output hidden/);
+  assert.doesNotMatch(first, /README\.md/);
   assert.match(first, /still thinking/);
-  assert.doesNotMatch(first, /\x1b\]/);
-  assert.match(first, /Took 1\.2s/);
-  assert.match(first, /ctrl\+o expand/);
+  assert.match(first, /ctrl\+o toggle tool output/);
+  transcript.handleInput("\x0f");
+  const expanded = transcript.render(100).join("\n");
+  assert.match(expanded, /README\.md/);
+  assert.match(expanded, /Took 1\.2s/);
+  assert.doesNotMatch(expanded, /\x1b\]/);
+  transcript.handleInput("\x0f");
+  assert.doesNotMatch(transcript.render(100).join("\n"), /README\.md/);
   assert.equal(transcript.render(100).length, 40);
 
   fs.appendFileSync(file, line({ type: "message", id: "a2", parentId: "r1", timestamp: now, message: { role: "assistant", content: [{ type: "text", text: "found the readme" }], provider: "p", model: "m", api: "openai-responses", usage, stopReason: "stop", timestamp: Date.now() } }));

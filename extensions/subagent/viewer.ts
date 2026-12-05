@@ -198,6 +198,7 @@ class Transcript implements Component {
 	private readonly tools: Record<string, ToolDefinition<any, any>>;
 	private offset = 0;
 	private expanded = false;
+	private readonly toolNames = new Map<Component, string>();
 	private follow = true;
 	private scroll = 0;
 	private layout = { lines: 0, viewport: 1, prompts: [] as number[] };
@@ -227,7 +228,7 @@ class Transcript implements Component {
 		this.hints = hints(keybindings, [
 			[["tui.select.up", "tui.select.down", "tui.select.pageUp", "tui.select.pageDown"], "home/end scroll"],
 			[["tui.altScreen.previousPrompt", "tui.altScreen.nextPrompt"], "prompts"],
-			[["app.tools.expand"], "expand"],
+			[["app.tools.expand"], "toggle tool output"],
 			[["tui.select.confirm"], "copy open command"],
 			[["tui.select.cancel"], "close"],
 		]);
@@ -310,6 +311,7 @@ class Transcript implements Component {
 					const row = new ToolExecutionComponent(part.name, part.id, part.arguments, { showImages: false }, this.tools[part.name], this.tui, this.cwd);
 					row.setArgsComplete();
 					row.markExecutionStarted();
+					this.toolNames.set(row, part.name);
 					this.body.addChild(row);
 					if (message.stopReason === "aborted" || message.stopReason === "error") {
 						row.updateResult({ content: [{ type: "text", text: message.errorMessage || message.stopReason }], isError: true });
@@ -352,7 +354,12 @@ class Transcript implements Component {
 		const prompts: number[] = [];
 		for (const component of this.body.children) {
 			if (component instanceof UserMessageComponent) prompts.push(lines.length);
-			lines.push(...component.render(width));
+			const toolName = this.toolNames.get(component);
+			if (!this.expanded && toolName !== undefined) {
+				lines.push(theme.fg("dim", `  ${stripTerminalSequences(toolName)} · output hidden`));
+			} else {
+				lines.push(...component.render(width));
+			}
 		}
 		const partial = this.child.running ? (this.child.result.partialText ?? "").trim() : "";
 		if (partial) lines.push(...new Markdown(partial, 1, 0, getMarkdownTheme()).render(width));
