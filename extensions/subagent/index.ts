@@ -20,7 +20,8 @@ import {
 	type SubagentResult,
 	summarize,
 } from "./child.ts";
-import { buildCatalog, type Catalog, catalogText, enforce, parsePolicy, resolveFresh, THINKING_LEVELS } from "./policy.ts";
+import { registerModelsCommand } from "./models-command.ts";
+import { buildCatalog, type Catalog, catalogText, enforce, formatContextWindow, levelText, parsePolicy, resolveFresh, THINKING_LEVELS } from "./policy.ts";
 import { LiveRuns, registerViewer, RUN_ENTRY_TYPE } from "./viewer.ts";
 
 const COLLAPSED_ITEM_COUNT = 10;
@@ -60,9 +61,10 @@ const ModelsOutput = Type.Object({
 	models: Type.Array(Type.Object({
 		id: Type.String(),
 		thinking: Type.Array(stringEnum(THINKING_LEVELS)),
+		contextWindow: Type.Optional(Type.Integer({ description: "Model context window in tokens." })),
 		description: Type.Optional(Type.String()),
 		benchmarks: Type.Optional(Type.Record(Type.String(), Type.Object({
-			artificialAnalysis: Type.Optional(Type.Object({ intelligence: Score, coding: Score, cost: Score }, { description: "Artificial Analysis indices and USD per benchmark task." })),
+			artificialAnalysis: Type.Optional(Type.Object({ intelligence: Score, cost: Score }, { description: "Artificial Analysis intelligence index and USD per benchmark task." })),
 		}), { description: "Scores by thinking level." })),
 	})),
 	issues: Type.Array(Type.String(), { description: "Configuration problems; they block only calls that select the affected model." }),
@@ -145,8 +147,9 @@ function renderCatalog(catalog: Catalog, expanded: boolean, theme: Theme): Compo
 	container.addChild(new Text(headline, 0, 0));
 	for (const model of catalog.models) {
 		container.addChild(new Spacer(1));
-		container.addChild(new Text(theme.fg("accent", model.id), 0, 0));
-		container.addChild(new Text(theme.fg("muted", model.thinking.join(" · ") || "unusable"), 0, 0));
+		const ctx = model.contextWindow ? theme.fg("dim", ` [${formatContextWindow(model.contextWindow)} ctx]`) : "";
+		container.addChild(new Text(`${theme.fg("accent", model.id)}${ctx}`, 0, 0));
+		container.addChild(new Text(theme.fg("muted", model.thinking.map((level) => levelText(level, model.benchmarks?.[level])).join(" · ") || "unusable"), 0, 0));
 		if (model.description) container.addChild(new Text(theme.fg("dim", model.description), 0, 0));
 	}
 	if (issues) {
@@ -183,6 +186,7 @@ export default function (pi: ExtensionAPI) {
 	};
 	const readPolicy = () => parsePolicy((pi.getSettings() as { subagent?: unknown }).subagent);
 	registerViewer(pi, { runs, toolDefinitions });
+	registerModelsCommand(pi);
 
 	registerTool({
 		name: "subagent_models",

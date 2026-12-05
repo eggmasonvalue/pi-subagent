@@ -40,7 +40,7 @@ Thin does not mean limited. Most useful subagent behavior falls out of a few com
 | Correction or follow-up | Resume the same persisted child session |
 | Interrupt recovery | Abort flushes partial output and preserves the session |
 | Human observability | Live TUI updates, a `/subagents` transcript browser, and a durable session receipt |
-| Model and cost control | Per-run model, thinking, and tool configuration, with an optional model policy and subagent-specific defaults in `settings.json` |
+| Benchmark-informed model & thinking control | Enforced `settings.json` model/thinking policy, cached Artificial Analysis scores served on demand by `subagent_models`, and `/subagent-models` for Pareto-frontier curation |
 
 Together these cover the common delegation lifecycle without requiring background jobs, polling, mailboxes, workflow graphs, or a custom scheduler. The extension stays small while the parent model composes the primitives according to the task.
 
@@ -71,6 +71,12 @@ The extension therefore does not need its own task-array syntax, scheduler, work
 ### Receipts without context pollution
 
 The human sees live child activity in Pi's TUI. The parent receives a compact result with a session path. The complete Pi session remains available for diagnosis or direct continuation without being copied into the parent's context by default.
+
+### Benchmark-informed delegation
+
+Supervisor models have a knowledge cutoff and cannot know today's intelligence/cost Pareto frontier across current models and thinking levels—and most humans don't know it offhand either. Looking up an external leaderboard before every delegation is slow and wasteful, while hand-written descriptions alone leave the model guessing about thinking effort and cost.
+
+`pi-subagent` separates the objective curve from qualitative judgment: `/subagent-models` pulls live Pi-supported thinking levels and fresh Artificial Analysis scores to help you curate models and thinking tiers from the Pareto frontier, caches the scores locally, and `subagent_models` hands the parent both the cached per-level scores and your per-model qualitative `description` on demand—no web lookups, no system-prompt bloat.
 
 ## Deliberate boundaries
 
@@ -264,13 +270,47 @@ With `codemode.mode: "only"` in Pi's settings, `subagent` is reachable only thro
 
 ## Models and benchmark-informed selection
 
-Child models are chosen separately from the main agent's. The model you talk to and the models it delegates to do different jobs, so the main agent's `defaultModel`, `defaultThinkingLevel`, and `modelThinkingLevels` settings never become subagent defaults under a model list.
+Most subagent setups either leave child model choice unconstrained or rely solely on static text descriptions. That misses two practical realities:
 
-The zero-argument `subagent_models` tool returns the permitted models, their thinking levels with optional benchmark scores, user-written descriptions, and the subagent defaults. The parent should normally call it once when model choice matters and reuse the result. The catalog is not injected into every system prompt. In the TUI, its row collapses to a one-line summary with any configuration issues; expand it to see the full catalog.
+- **Supervisor models have a knowledge cutoff.** A parent model cannot reliably know the current intelligence/cost Pareto frontier for newly released models or their thinking levels, and asking it to search external leaderboards before delegating is expensive and slow.
+- **Even humans rarely know the thinking-level frontier offhand.** You usually know *which models* you trust—and why (agency, out-of-distribution creativity, coding discipline, speed, or billing/quota model)—but not which thinking levels sit on the Pareto frontier versus which are strictly dominated (for instance, a smaller model at `high` or `max` costing more than a larger sibling at `low` for worse quality).
 
-### Configure
+`pi-subagent` splits those two concerns cleanly:
 
-Add a `subagent` key to Pi's `settings.json` (`~/.pi/agent/settings.json`, or a trusted project's `.pi/settings.json`):
+- **Benchmarks inform thinking levels and cost tiers.** `/subagent-models` probes Pi's live model registry for exact supported thinking levels, fetches fresh [Artificial Analysis](https://artificialanalysis.ai) intelligence and cost-per-task scores in parallel, computes both the global Pareto frontier and per-model thinking curves, and caches all probed scores in `~/.pi/agent/pi-subagent/benchmarks.json`.
+- **Human judgment informs models and per-model `description`s.** Because benchmarks don't capture qualitative traits like agency, creativity, or coding reliability, `description` lives per model—not per thinking level—as the escape hatch for tendencies benchmarks miss.
+
+Child models are also configured separately from the main agent's. The model you talk to and the models it delegates to do different jobs, so the main agent's `defaultModel`, `defaultThinkingLevel`, and `modelThinkingLevels` settings never become subagent defaults under a model list.
+
+At delegation time, the zero-argument `subagent_models` tool serves the permitted models, their Pi-validated thinking levels with cached benchmark scores, your per-model descriptions, and the subagent defaults—instantly from local state, with no external lookups and without injecting the catalog into every system prompt:
+
+```text
+Defaults: github-copilot/gpt-6.1-terra, thinking high.
+Pass a model id below as subagent.model and one of its levels as subagent.thinking. Scores: Artificial Analysis intelligence index (0-100, higher is better) and relative USD per benchmark task.
+
+github-copilot/gpt-6.1-terra [1.1M ctx]: Fast, disciplined coder; low agency.
+  low (29.4, $0.07) · medium (38.1, $0.17) · high (42.5, $0.26)
+
+github-copilot/claude-opus-5.5 [1M ctx]: High agency; use for ambiguous architecture or judgment calls.
+  high (51.8, $3.46) · max (59.1, $10.04)
+```
+
+The parent should normally call `subagent_models` once when model choice matters and reuse the result. In the TUI, its row collapses to a one-line summary with any configuration issues; expand it to see the full catalog.
+
+### Configure with `/subagent-models`
+
+Run `/subagent-models` inside Pi to curate your subagent policy from live data without editing JSON by hand:
+
+```text
+/subagent-models
+/subagent-models github-copilot/gemini-4-neon add neon for out-of-distribution brainstorming
+/subagent-models refresh-benchmarks
+```
+
+- `/subagent-models [models or notes]` collects your current `subagent.models`, `enabledModels` (`scopedModels`), and any models you name, fetches fresh Artificial Analysis scores across every Pi-supported thinking level in parallel, updates `benchmarks.json`, and hands the global Pareto frontier and per-model curves to the agent. You decide which models to keep (pruning dominated siblings within a family, keeping cross-family models for traits benchmarks miss), pick 1–3 non-redundant thinking tiers per model, write concise non-benchmark `description`s, let the agent update `settings.json`, and run `/reload`.
+- `/subagent-models refresh-benchmarks [models...]` refreshes `benchmarks.json` in-process for your configured models (or only the named models) without starting an agent turn.
+
+You can also edit the `subagent` key directly in Pi's `settings.json` (`~/.pi/agent/settings.json`, or a trusted project's `.pi/settings.json`):
 
 ```jsonc
 {
@@ -283,7 +323,6 @@ Add a `subagent` key to Pi's `settings.json` (`~/.pi/agent/settings.json`, or a 
         "description": "Small and fast. Use medium only for handyman tasks."
       },
       "github-copilot/gpt-6.1-sol": { "thinking": ["medium", "high"] },
-      "anthropic/claude-sonnet-5-5": {}
     }
   }
 }
@@ -305,13 +344,13 @@ A model Pi no longer knows, or a level it no longer supports, is reported by `su
 
 ### Benchmarks
 
-Optional benchmark scores live in a generated cache, `~/.pi/agent/pi-subagent/benchmarks.json`, not in your settings. Refresh it for every model in `subagent.models` that lists `thinking` levels:
+Optional benchmark scores live in a generated cache, `~/.pi/agent/pi-subagent/benchmarks.json`, not in your settings. Run `/subagent-models refresh-benchmarks` inside Pi, or refresh from the command line for every model in `subagent.models` that lists `thinking` levels:
 
 ```bash
 bun extensions/subagent/refresh-benchmarks.ts
 ```
 
-Scores come from [Artificial Analysis](https://artificialanalysis.ai). A failed lookup keeps the previous values. The script exits non-zero when any lookup fails or comes back incomplete. `PI_CODING_AGENT_DIR` replaces `~/.pi/agent` for both the settings it reads and the cache it writes.
+Scores come from [Artificial Analysis](https://artificialanalysis.ai). A failed lookup keeps the previous values. The CLI script exits non-zero when any lookup fails or comes back incomplete. `PI_CODING_AGENT_DIR` replaces `~/.pi/agent` for both the settings it reads and the cache it writes.
 
 Benchmark values inform model choice; Pi's model metadata remains authoritative for capability validation. Descriptions alone are enough if you prefer your own judgement.
 
@@ -417,6 +456,7 @@ pi-subagent/
         ├── child.ts               child process, results, resume metadata
         ├── policy.ts              settings.json model policy and catalog
         ├── viewer.ts              /subagents browser
+        ├── models-command.ts      /subagent-models curation and refresh command
         ├── benchmarks.ts          benchmark cache
         └── refresh-benchmarks.ts  benchmark refresh script
 ```

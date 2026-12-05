@@ -5,8 +5,8 @@ import { buildCatalog, catalogText, enforce, parsePolicy, policyIssues, resolveF
 // "provider/reasoner" supports off..high, "provider/capped" off..medium, "provider/plain" only off.
 const registry = {
   getAll: () => [
-    { provider: "provider", id: "reasoner", reasoning: true },
-    { provider: "provider", id: "capped", reasoning: true, thinkingLevelMap: { high: null } },
+    { provider: "provider", id: "reasoner", reasoning: true, contextWindow: 1_000_000 },
+    { provider: "provider", id: "capped", reasoning: true, contextWindow: 200_000, thinkingLevelMap: { high: null } },
     { provider: "provider", id: "plain", reasoning: false },
   ],
 } as any;
@@ -74,10 +74,11 @@ test("stale entries are reported without blocking other models", () => {
   ]);
 });
 
-test("the catalog lists permitted levels with their benchmarks", () => {
+test("the catalog lists permitted levels with context windows and clean benchmarks", () => {
   const catalog = buildCatalog(restricted, registry, {
     "provider/reasoner": {
-      high: { artificialAnalysis: { intelligence: 55.12, coding: 70.8, cost: 4.63 } },
+      low: { artificialAnalysis: {} },
+      high: { artificialAnalysis: { intelligence: 55.12, cost: 4.6, coding: 70 } as any },
       medium: { artificialAnalysis: { intelligence: 50 } },
     },
   });
@@ -86,14 +87,19 @@ test("the catalog lists permitted levels with their benchmarks", () => {
   assert.deepEqual(catalog.models[0], {
     id: "provider/reasoner",
     thinking: ["low", "high"],
+    contextWindow: 1_000_000,
     description: "workhorse",
-    benchmarks: { high: { artificialAnalysis: { intelligence: 55.12, coding: 70.8, cost: 4.63 } } },
+    benchmarks: { high: { artificialAnalysis: { intelligence: 55.12, cost: 4.6 } } },
   });
+  assert.equal(catalog.models.find((model) => model.id === "provider/capped")?.contextWindow, 200_000);
   assert.deepEqual(catalog.models.find((model) => model.id === "provider/retired")?.thinking, []);
 
   const text = catalogText(catalog);
   assert.match(text, /Defaults: provider\/reasoner, thinking high\./);
-  assert.match(text, /provider\/reasoner: workhorse\n {2}low · high \(AA 55\.1\/70\.8 \$4\.63\)/);
+  assert.match(text, /Scores: Artificial Analysis intelligence index \(0-100, higher is better\)/);
+  assert.match(text, /provider\/reasoner \[1M ctx\]: workhorse\n {2}low · high \(55\.1, \$4\.60\)/);
+  assert.match(text, /provider\/capped \[200k ctx\]\n {2}low/);
   assert.match(text, /Issues:\n- "provider\/capped"/);
+  assert.doesNotMatch(catalogText(buildCatalog(restricted, registry, {})), /Scores:/);
   assert.match(catalogText(buildCatalog({}, registry, {})), /Any model Pi accepts is permitted/);
 });

@@ -40,7 +40,7 @@ test("registers two codemode-ready tools with parent guidance and the human-only
   } as any);
 
   assert.deepEqual(tools.map((tool) => tool.name), ["subagent_models", "subagent"]);
-  assert.deepEqual(commands, ["subagents"]);
+  assert.deepEqual(commands, ["subagents", "subagent-models"]);
   assert.deepEqual(Object.keys(tools[1].parameters.properties), ["task", "label", "model", "thinking", "tools", "cwd", "timeoutMs", "resume"]);
   assert.deepEqual(Object.keys(tools[1].outputSchema.properties), ["status", "output", "error", "label", "session", "contextTokens", "contextWindow"]);
   assert.ok(tools[0].outputSchema.properties.models);

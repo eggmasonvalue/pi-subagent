@@ -1,5 +1,22 @@
 # Changelog
 
+## [3.1.0] - 2026-12-05
+
+### Added
+
+- `/subagent-models [models or notes]`: probes Pi's live model registry for exact supported thinking levels across `subagent.models`, `scopedModels` (`enabledModels`), and any extra models you pass, fetches fresh Artificial Analysis benchmarks in parallel, updates `benchmarks.json`, and hands the global Pareto frontier and per-model thinking curves to the agent to curate models, thinking levels, per-model `description`s, and `settings.json` with you.
+- `/subagent-models refresh-benchmarks [models...]`: refreshes `benchmarks.json` in-process for configured (or named) models without starting an agent turn or requiring `bun`.
+
+### Changed
+
+- `subagent_models` now includes each model's context window (`[1M ctx]`, `[200k ctx]`, plus `contextWindow` in structured output), formats per-level scores cleanly (`high (54.8, $0.56)`), shows the score legend only when benchmarks are present, and displays context windows and scores in the expanded TUI row.
+- Artificial Analysis benchmark lookups run concurrently.
+- Dropped the discontinued Artificial Analysis `coding` index from benchmark fetching, cache types, and `subagent_models` output (keeping intelligence index and cost per task).
+
+### Fixed
+
+- Artificial Analysis top-effort bare-slug fallback now uses each model's highest Pi-supported thinking level (e.g. `xhigh` on models without `max`) instead of hardcoding `max`, and maps `off` to `-non-reasoning`.
+
 ## [3.0.0] - 2026-11-28
 
 ### ⚠️ Breaking: the model policy moved to settings.json

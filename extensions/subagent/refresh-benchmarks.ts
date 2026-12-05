@@ -15,7 +15,7 @@ import { agentDir, type Benchmarks, type LevelBenchmarks, readBenchmarks, writeB
 
 export type Fetch = (url: string) => Promise<{ ok: boolean; status: number; statusText: string; text(): Promise<string> }>;
 type Metrics = Record<string, number | undefined>;
-type Lookup = (id: string, level: string) => Promise<Metrics | undefined>;
+type Lookup = (id: string, level: string, topLevel?: string) => Promise<Metrics | undefined>;
 
 export interface Source {
 	key: keyof LevelBenchmarks;
@@ -28,7 +28,11 @@ export interface Source {
 export interface Target {
 	id: string;
 	levels: string[];
+	/** Highest thinking level the model supports; AA publishes that effort without a suffix. */
+	topLevel?: string;
 }
+
+const LOOKUP_CONCURRENCY = 8;
 
 const roundTo = (places: number) => (value: unknown) =>
 	typeof value === "number" && Number.isFinite(value) ? Math.round(value * 10 ** places) / 10 ** places : undefined;
@@ -55,7 +59,6 @@ export function extractMetrics(html: string, slug: string): Metrics | undefined 
 		.join("\\n");
 	const result: Metrics = {
 		intelligence: metric(scoped, [/intelligenceIndex["\\s:]+([0-9.]+)/, /artificialAnalysisIntelligenceIndex["\\s:]+([0-9.]+)/]),
-		coding: metric(scoped, [/codingIndex["\\s:]+([0-9.]+)/, /artificialAnalysisCodingIndex["\\s:]+([0-9.]+)/]),
 		// Current pages nest the value at intelligenceIndexCostPerTask.cost.total; older ones use a scalar.
 		cost: metric(scoped, [
 			/"intelligenceIndexCostPerTask"\s*:\s*\{\s*"cost"\s*:\s*\{\s*"total"\s*:\s*([0-9.]+)/,
@@ -64,6 +67,13 @@ export function extractMetrics(html: string, slug: string): Metrics | undefined 
 		]),
 	};
 	return Object.values(result).some((value) => value !== undefined) ? result : undefined;
+}
+
+/** Candidate Artificial Analysis page slugs for a model and thinking level. */
+export function slugsFor(base: string, level: string, topLevel = "max"): string[] {
+	const isTop = level === topLevel;
+	if (level === "off") return isTop ? [base, `${base}-non-reasoning`, `${base}-off`] : [`${base}-non-reasoning`, `${base}-off`];
+	return isTop ? [`${base}-${level}`, base] : [`${base}-${level}`];
 }
 
 export const artificialAnalysis: Source = {
@@ -80,15 +90,14 @@ export const artificialAnalysis: Source = {
 			}
 			return pages.get(slug)!;
 		};
-		return async (id, level) => {
+		return async (id, level, topLevel) => {
 			const base = modelName(id).toLowerCase().replace(/\./g, "-");
-			// AA publishes a model's top effort without a suffix.
-			for (const slug of level === "max" ? [`${base}-max`, base] : [`${base}-${level}`]) {
+			for (const slug of slugsFor(base, level, topLevel)) {
 				const metrics = await page(slug);
 				if (!metrics) continue;
 				// AA displays sub-cent task costs with four decimal places, otherwise two.
 				const cost = metrics.cost !== undefined && metrics.cost < 0.01 ? roundTo(4)(metrics.cost) : roundTo(2)(metrics.cost);
-				return { intelligence: roundTo(2)(metrics.intelligence), coding: roundTo(2)(metrics.coding), cost };
+				return { intelligence: roundTo(2)(metrics.intelligence), cost };
 			}
 			return undefined;
 		};
@@ -106,33 +115,47 @@ export interface RefreshResult {
 	warnings: string[];
 }
 
+async function mapConcurrent<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+	const results = new Array<R>(items.length);
+	let next = 0;
+	const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+		while (next < items.length) {
+			const index = next++;
+			results[index] = await fn(items[index]);
+		}
+	});
+	await Promise.all(workers);
+	return results;
+}
+
 export async function refresh(targets: Target[], previous: Benchmarks, sources: Source[], fetcher: Fetch): Promise<RefreshResult> {
 	const benchmarks: Benchmarks = structuredClone(previous);
 	const report: string[] = [];
 	const warnings: string[] = [];
+	const pairs = targets.flatMap(({ id, levels, topLevel }) => levels.map((level) => ({ id, level, topLevel })));
 	for (const source of sources) {
 		const lookup = await source.connect(fetcher);
-		for (const { id, levels } of targets) {
-			for (const level of levels) {
-				const where = `${source.name} ${id}/${level}`;
-				const metrics = await lookup(id, level);
-				if (!metrics) {
-					report.push(`! ${where}: not found`);
-					warnings.push(`${where}: no result`);
-					continue;
-				}
-				const scores = ((benchmarks[id] ??= {})[level] ??= {});
-				const before = (scores[source.key] ?? {}) as Metrics;
-				const after: Metrics = { ...before };
-				for (const [name, value] of Object.entries(metrics)) if (value !== undefined) after[name] = value;
-				(scores as Record<string, Metrics>)[source.key] = after;
-				const changes = Object.keys(after)
-					.filter((name) => before[name] !== after[name])
-					.map((name) => `${name} ${before[name] ?? "missing"} -> ${after[name]}`);
-				const missing = source.required.filter((name) => metrics[name] === undefined);
-				if (missing.length) warnings.push(`${where}: missing ${missing.join(", ")} (previous value kept)`);
-				report.push(`${changes.length ? "+" : "="} ${where}: ${changes.join("; ") || "unchanged"}`);
+		const fetched = await mapConcurrent(pairs, LOOKUP_CONCURRENCY, ({ id, level, topLevel }) => lookup(id, level, topLevel));
+		for (let i = 0; i < pairs.length; i++) {
+			const { id, level } = pairs[i];
+			const metrics = fetched[i];
+			const where = `${source.name} ${id}/${level}`;
+			if (!metrics) {
+				report.push(`! ${where}: not found`);
+				warnings.push(`${where}: no result`);
+				continue;
 			}
+			const scores = ((benchmarks[id] ??= {})[level] ??= {});
+			const before = (scores[source.key] ?? {}) as Metrics;
+			const after: Metrics = { ...before };
+			for (const [name, value] of Object.entries(metrics)) if (value !== undefined) after[name] = value;
+			(scores as Record<string, Metrics>)[source.key] = after;
+			const changes = Object.keys(after)
+				.filter((name) => before[name] !== after[name])
+				.map((name) => `${name} ${before[name] ?? "missing"} -> ${after[name]}`);
+			const missing = source.required.filter((name) => metrics[name] === undefined);
+			if (missing.length) warnings.push(`${where}: missing ${missing.join(", ")} (previous value kept)`);
+			report.push(`${changes.length ? "+" : "="} ${where}: ${changes.join("; ") || "unchanged"}`);
 		}
 	}
 	return { benchmarks, report, warnings };

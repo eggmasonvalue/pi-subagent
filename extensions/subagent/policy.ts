@@ -3,7 +3,7 @@
 
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { getSupportedThinkingLevels, type Model } from "@earendil-works/pi-ai";
-import type { Benchmarks, LevelBenchmarks } from "./benchmarks.ts";
+import { type Benchmarks, formatCost, type LevelBenchmarks } from "./benchmarks.ts";
 
 export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const satisfies readonly ThinkingLevel[];
 
@@ -133,6 +133,7 @@ export function policyIssues(policy: Policy, registry: ModelRegistryView): strin
 export interface CatalogModel {
 	id: string;
 	thinking: ThinkingLevel[];
+	contextWindow?: number;
 	description?: string;
 	benchmarks?: Record<string, LevelBenchmarks>;
 }
@@ -146,18 +147,39 @@ export interface Catalog {
 	issues: string[];
 }
 
+function cleanLevelBenchmarks(scores: LevelBenchmarks | undefined): LevelBenchmarks | undefined {
+	const aa = scores?.artificialAnalysis;
+	if (!aa) return undefined;
+	const intelligence = typeof aa.intelligence === "number" && Number.isFinite(aa.intelligence) ? aa.intelligence : undefined;
+	const cost = typeof aa.cost === "number" && Number.isFinite(aa.cost) ? aa.cost : undefined;
+	if (intelligence === undefined && cost === undefined) return undefined;
+	return {
+		artificialAnalysis: {
+			...(intelligence !== undefined ? { intelligence } : {}),
+			...(cost !== undefined ? { cost } : {}),
+		},
+	};
+}
+
 export function buildCatalog(policy: Policy, registry: ModelRegistryView, benchmarks: Benchmarks): Catalog {
 	const models = [...(policy.models ?? [])].map(([id, entry]): CatalogModel => {
+		const model = findModel(registry, id);
 		let thinking: ThinkingLevel[] = [];
 		try {
 			thinking = permittedLevels(policy.models!, id, registry);
 		} catch {
 			// Reported in issues.
 		}
-		const scores = Object.fromEntries(thinking.filter((level) => benchmarks[id]?.[level]).map((level) => [level, benchmarks[id][level]]));
+		const contextWindow = typeof model?.contextWindow === "number" && model.contextWindow > 0 ? model.contextWindow : undefined;
+		const scores: Record<string, LevelBenchmarks> = {};
+		for (const level of thinking) {
+			const cleaned = cleanLevelBenchmarks(benchmarks[id]?.[level]);
+			if (cleaned) scores[level] = cleaned;
+		}
 		return {
 			id,
 			thinking,
+			...(contextWindow !== undefined ? { contextWindow } : {}),
 			...(entry.description ? { description: entry.description } : {}),
 			...(Object.keys(scores).length ? { benchmarks: scores } : {}),
 		};
@@ -171,11 +193,21 @@ export function buildCatalog(policy: Policy, registry: ModelRegistryView, benchm
 	};
 }
 
-function levelText(level: string, scores: LevelBenchmarks | undefined): string {
+export function formatContextWindow(tokens: number): string {
+	if (tokens < 1000) return String(tokens);
+	if (tokens < 10_000) return `${(tokens / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+	if (tokens < 1_000_000) return `${Math.round(tokens / 1000)}k`;
+	return `${(tokens / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+}
+
+export function levelText(level: string, scores: LevelBenchmarks | undefined): string {
 	const aa = scores?.artificialAnalysis;
 	if (!aa) return level;
-	const quality = [aa.intelligence, aa.coding].filter((value) => typeof value === "number").map((value) => value!.toFixed(1)).join("/");
-	return `${level} (AA ${quality || "?"}${typeof aa.cost === "number" ? ` $${aa.cost}` : ""})`;
+	const parts = [
+		typeof aa.intelligence === "number" ? aa.intelligence.toFixed(1) : undefined,
+		typeof aa.cost === "number" ? formatCost(aa.cost) : undefined,
+	].filter(Boolean);
+	return parts.length ? `${level} (${parts.join(", ")})` : level;
 }
 
 export function catalogText(catalog: Catalog): string {
@@ -184,9 +216,16 @@ export function catalogText(catalog: Catalog): string {
 	if (!catalog.restricted) {
 		lines.push("Any model Pi accepts is permitted; omitted values use the defaults above, then the child Pi's own.");
 	} else {
-		lines.push("Pass a model id below as subagent.model and one of its levels as subagent.thinking. AA = Artificial Analysis intelligence/coding index, $ = cost per benchmark task.");
+		const hasBenchmarks = catalog.models.some((model) => model.benchmarks && Object.keys(model.benchmarks).length > 0);
+		lines.push(
+			hasBenchmarks
+				? "Pass a model id below as subagent.model and one of its levels as subagent.thinking. Scores: Artificial Analysis intelligence index (0-100, higher is better) and relative USD per benchmark task."
+				: "Pass a model id below as subagent.model and one of its levels as subagent.thinking.",
+		);
 		for (const model of catalog.models) {
-			lines.push("", model.description ? `${model.id}: ${model.description}` : model.id);
+			const ctx = model.contextWindow ? ` [${formatContextWindow(model.contextWindow)} ctx]` : "";
+			const heading = `${model.id}${ctx}`;
+			lines.push("", model.description ? `${heading}: ${model.description}` : heading);
 			lines.push(`  ${model.thinking.map((level) => levelText(level, model.benchmarks?.[level])).join(" · ") || "unusable"}`);
 		}
 	}

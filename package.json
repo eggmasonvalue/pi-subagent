@@ -1,8 +1,8 @@
 {
   "name": "@eggmasonvalue/pi-subagent",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "type": "module",
-  "description": "Thin Pi subagent primitive: isolated, resumable child sessions with live progress, timeout supervision, settings.json model policy, structured results for codemode workflows, and a live /subagents transcript browser.",
+  "description": "Thin Pi subagent primitive: isolated resumable sessions, timeout-as-checkpoint, codemode results, live /subagents viewer, and enforced model/thinking policies built from the Pareto frontier (/subagent-models) with cached benchmarks and per-model descriptions.",
   "keywords": [
     "pi-package",
     "pi",
@@ -10,6 +10,11 @@
     "subagents",
     "agents",
     "orchestration",
+    "benchmarks",
+    "pareto",
+    "artificial-analysis",
+    "model-policy",
+    "thinking-levels",
     "resume",
     "steerable",
     "observability",

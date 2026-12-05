@@ -6,7 +6,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 export interface LevelBenchmarks {
-	artificialAnalysis?: { intelligence?: number; coding?: number; cost?: number };
+	artificialAnalysis?: { intelligence?: number; cost?: number };
 }
 
 /** Scores by provider/id, then thinking level. */
@@ -28,4 +28,9 @@ export function readBenchmarks(file = benchmarksPath()): Benchmarks {
 export function writeBenchmarks(benchmarks: Benchmarks, file = benchmarksPath()): void {
 	fs.mkdirSync(path.dirname(file), { recursive: true });
 	fs.writeFileSync(file, `${JSON.stringify(benchmarks, null, 2)}\n`);
+}
+
+/** Display USD per benchmark task: 4 decimals below one cent, 2 decimals otherwise. */
+export function formatCost(cost: number): string {
+	return `$${cost < 0.01 ? cost.toFixed(4) : cost.toFixed(2)}`;
 }
