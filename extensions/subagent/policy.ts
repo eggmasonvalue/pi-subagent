@@ -6,6 +6,8 @@ import { getSupportedThinkingLevels, type Model } from "@earendil-works/pi-ai";
 import { type Benchmarks, formatCost, type LevelBenchmarks } from "./benchmarks.ts";
 
 export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const satisfies readonly ThinkingLevel[];
+export const EXPOSURES = ["direct", "codemode"] as const;
+export type SubagentExposure = (typeof EXPOSURES)[number];
 
 export interface ModelEntry {
 	/** Permitted thinking levels; omitted permits every level Pi supports for the model. */
@@ -18,6 +20,8 @@ export interface Policy {
 	models?: Map<string, ModelEntry>;
 	defaultModel?: string;
 	defaultThinking?: ThinkingLevel;
+	/** Tool exposure for `subagent` and `subagent_models`; defaults to `"direct"`. */
+	exposure?: SubagentExposure;
 }
 
 export interface Selection {
@@ -33,18 +37,28 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null && !Array.isArray(value);
 const isThinkingLevel = (value: unknown): value is ThinkingLevel =>
 	typeof value === "string" && (THINKING_LEVELS as readonly string[]).includes(value);
+const isExposure = (value: unknown): value is SubagentExposure =>
+	typeof value === "string" && (EXPOSURES as readonly string[]).includes(value);
 const invalid = (detail: string) => new Error(`Invalid "subagent" in settings.json: ${detail}`);
+
+/** Read `subagent.exposure` safely at extension load time without throwing on unrelated policy typos. */
+export function resolveExposure(value: unknown): SubagentExposure {
+	return isRecord(value) && value.exposure === "codemode" ? "codemode" : "direct";
+}
 
 /** Parse `settings.subagent`. Malformed settings throw rather than silently loosening the policy. */
 export function parsePolicy(value: unknown): Policy {
 	if (value === undefined) return {};
 	if (!isRecord(value)) throw invalid("expected an object.");
-	const { models, defaultModel, defaultThinking } = value;
+	const { models, defaultModel, defaultThinking, exposure } = value;
 	if (defaultModel !== undefined && (typeof defaultModel !== "string" || !defaultModel)) throw invalid('"defaultModel" must be a provider/id string.');
 	if (defaultThinking !== undefined && !isThinkingLevel(defaultThinking)) {
 		throw invalid(`"defaultThinking" must be one of ${THINKING_LEVELS.join(", ")}.`);
 	}
-	const policy: Policy = { defaultModel, defaultThinking };
+	if (exposure !== undefined && !isExposure(exposure)) {
+		throw invalid(`"exposure" must be one of ${EXPOSURES.join(", ")}.`);
+	}
+	const policy: Policy = { defaultModel, defaultThinking, ...(exposure !== undefined ? { exposure } : {}) };
 	if (models === undefined) return policy;
 	if (!isRecord(models)) throw invalid('"models" must be an object keyed by provider/id.');
 

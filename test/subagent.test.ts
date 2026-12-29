@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { Value } from "typebox/value";
 import {
+  CHILD_ENV_VAR,
   envelope,
   formatDuration,
   modelFacingResult,
@@ -40,6 +41,7 @@ test("registers two codemode-ready tools with parent guidance and the human-only
   } as any);
 
   assert.deepEqual(tools.map((tool) => tool.name), ["subagent_models", "subagent"]);
+  assert.deepEqual(tools.map((tool) => tool.exposure), ["direct", "direct"]);
   assert.deepEqual(commands, ["subagents", "subagent-models"]);
   assert.deepEqual(Object.keys(tools[1].parameters.properties), ["task", "label", "model", "thinking", "tools", "cwd", "timeoutMs", "resume"]);
   assert.deepEqual(Object.keys(tools[1].outputSchema.properties), ["status", "output", "error", "label", "session", "contextTokens", "contextWindow"]);
@@ -51,6 +53,109 @@ test("registers two codemode-ready tools with parent guidance and the human-only
   assert.equal(Value.Check(tools[1].parameters, { task: "valid", thinking: "high" }), true);
   assert.equal(Value.Check(tools[1].parameters, { task: "valid", thinking: "invalid" }), false);
   assert.equal(Value.Check(tools[1].parameters, { task: "valid", resume: "" }), false);
+});
+
+test("exposure: codemode registers codemode-only tools, injects prompt guidance when callable, and keeps recursive children codemode-only", () => {
+  const makeHarness = (opts: {
+    settings?: Record<string, unknown>;
+    activeTools?: string[];
+    allTools?: string[];
+  }) => {
+    const tools: any[] = [];
+    const handlers = new Map<string, Array<(...args: any[]) => any>>();
+    let active = [...(opts.activeTools ?? ["read", "bash", "codemode"])];
+    const all = opts.allTools ?? ["read", "bash", "codemode", "subagent", "subagent_models"];
+    const pi = {
+      getSettings: () => opts.settings ?? {},
+      registerTool: (tool: any) => tools.push(tool),
+      registerCommand() {},
+      getActiveTools: () => [...active],
+      setActiveTools: (next: string[]) => {
+        active = [...next];
+      },
+      getAllTools: () => all.map((name) => ({ name })),
+      on: (event: string, fn: (...args: any[]) => any) => {
+        const list = handlers.get(event) ?? [];
+        list.push(fn);
+        handlers.set(event, list);
+      },
+    };
+    registerSubagent(pi as any);
+    const emit = (event: string, payload?: any) => {
+      for (const fn of handlers.get(event) ?? []) fn(payload, { sessionManager: undefined });
+    };
+    return { tools, emit, getActive: () => [...active] };
+  };
+
+  // Direct mode (default) never mutates sections or active tools.
+  {
+    const h = makeHarness({ settings: {}, activeTools: ["read", "codemode", "subagent"] });
+    assert.deepEqual(h.tools.map((t) => t.exposure), ["direct", "direct"]);
+    const sections: Record<string, string> = {};
+    h.emit("before_agent_start", { systemPromptOptions: { selectedTools: ["read", "codemode", "subagent"], sections } });
+    assert.deepEqual(sections, {});
+  }
+
+  // Codemode exposure injects <subagent> only when codemode is active, subagent is registered, and not directly active.
+  {
+    const h = makeHarness({ settings: { subagent: { exposure: "codemode" } }, activeTools: ["read", "codemode"] });
+    assert.deepEqual(h.tools.map((t) => t.exposure), ["codemode", "codemode"]);
+
+    const sections: Record<string, string> = {};
+    h.emit("before_agent_start", { systemPromptOptions: { selectedTools: ["read", "codemode"], sections } });
+    assert.match(sections.subagent ?? "", /tools\.subagent/);
+    assert.match(sections.subagent ?? "", /timeoutMs/);
+
+    // Cleared if subagent is activated directly or codemode is disabled.
+    h.emit("before_agent_start", { systemPromptOptions: { selectedTools: ["read", "codemode", "subagent"], sections } });
+    assert.equal(sections.subagent, undefined);
+
+    h.emit("before_agent_start", { systemPromptOptions: { selectedTools: ["read"], sections } });
+    assert.equal(sections.subagent, undefined);
+  }
+
+  // Child without subagent registered never receives dead guidance.
+  {
+    const h = makeHarness({
+      settings: { subagent: { exposure: "codemode" } },
+      activeTools: ["read", "codemode"],
+      allTools: ["read", "codemode"],
+    });
+    const sections: Record<string, string> = {};
+    h.emit("before_agent_start", { systemPromptOptions: { selectedTools: ["read", "codemode"], sections } });
+    assert.equal(sections.subagent, undefined);
+  }
+
+  // Recursive child with PI_SUBAGENT_CHILD=1 deactivates direct subagent when codemode is active,
+  // but leaves it direct if codemode is absent, and leaves top-level overrides untouched.
+  const prevChildEnv = process.env[CHILD_ENV_VAR];
+  try {
+    delete process.env[CHILD_ENV_VAR];
+    const topLevel = makeHarness({
+      settings: { subagent: { exposure: "codemode" } },
+      activeTools: ["read", "codemode", "subagent"],
+    });
+    topLevel.emit("session_start");
+    assert.deepEqual(topLevel.getActive(), ["read", "codemode", "subagent"]);
+
+    process.env[CHILD_ENV_VAR] = "1";
+    const childWithCodemode = makeHarness({
+      settings: { subagent: { exposure: "codemode" } },
+      activeTools: ["read", "codemode", "subagent", "subagent_models"],
+    });
+    childWithCodemode.emit("session_start");
+    assert.deepEqual(childWithCodemode.getActive(), ["read", "codemode"]);
+
+    const childWithoutCodemode = makeHarness({
+      settings: { subagent: { exposure: "codemode" } },
+      activeTools: ["read", "subagent"],
+    });
+    childWithoutCodemode.emit("session_start");
+    assert.deepEqual(childWithoutCodemode.getActive(), ["read", "subagent"]);
+  } finally {
+    if (prevChildEnv === undefined) delete process.env[CHILD_ENV_VAR];
+    else process.env[CHILD_ENV_VAR] = prevChildEnv;
+  }
 });
 
 test("fresh child streams, persists runtime metadata, and reports usage", async (t) => {

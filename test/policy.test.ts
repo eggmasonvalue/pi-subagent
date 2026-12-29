@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildCatalog, catalogText, enforce, parsePolicy, policyIssues, resolveFresh } from "../extensions/subagent/policy.ts";
+import { buildCatalog, catalogText, enforce, parsePolicy, policyIssues, resolveExposure, resolveFresh } from "../extensions/subagent/policy.ts";
 
 // "provider/reasoner" supports off..high, "provider/capped" off..medium, "provider/plain" only off.
 const registry = {
@@ -33,10 +33,22 @@ test("parses settings.json subagent into a keyed model map", () => {
 test("malformed settings fail loudly instead of loosening the policy", () => {
   assert.throws(() => parsePolicy([]), /expected an object/);
   assert.throws(() => parsePolicy({ defaultThinking: "extreme" }), /defaultThinking/);
+  assert.throws(() => parsePolicy({ exposure: "hidden" }), /exposure/);
   assert.throws(() => parsePolicy({ models: { "p/m": { thinking: ["impossible"] } } }), /thinking must be a list/);
   assert.throws(() => parsePolicy({ models: { "p/m": "yes" } }), /must be an object/);
   assert.throws(() => parsePolicy({ models: {} }), /permits no model/);
   assert.throws(() => parsePolicy({ defaultModel: "p/other", models: { "p/m": {} } }), /defaultModel/);
+});
+
+test("exposure defaults to direct and accepts direct or codemode", () => {
+  assert.equal(resolveExposure(undefined), "direct");
+  assert.equal(resolveExposure({}), "direct");
+  assert.equal(resolveExposure({ exposure: "direct" }), "direct");
+  assert.equal(resolveExposure({ exposure: "codemode" }), "codemode");
+  assert.equal(resolveExposure({ exposure: "invalid" }), "direct");
+  assert.equal(resolveExposure("not-an-object"), "direct");
+  assert.deepEqual(parsePolicy({ exposure: "direct" }), { defaultModel: undefined, defaultThinking: undefined, exposure: "direct" });
+  assert.deepEqual(parsePolicy({ exposure: "codemode" }), { defaultModel: undefined, defaultThinking: undefined, exposure: "codemode" });
 });
 
 test("without a model list, selections pass through after subagent defaults", () => {

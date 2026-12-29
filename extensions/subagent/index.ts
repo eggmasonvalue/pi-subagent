@@ -4,6 +4,7 @@ import { type Component, Container, Markdown, Spacer, Text } from "@earendil-wor
 import { type Static, Type } from "typebox";
 import { readBenchmarks } from "./benchmarks.ts";
 import {
+	CHILD_ENV_VAR,
 	finalText,
 	formatDuration,
 	formatTokens,
@@ -21,7 +22,7 @@ import {
 	summarize,
 } from "./child.ts";
 import { registerModelsCommand } from "./models-command.ts";
-import { buildCatalog, type Catalog, catalogText, enforce, formatContextWindow, levelText, parsePolicy, resolveFresh, THINKING_LEVELS } from "./policy.ts";
+import { buildCatalog, type Catalog, catalogText, enforce, formatContextWindow, levelText, parsePolicy, resolveExposure, resolveFresh, THINKING_LEVELS } from "./policy.ts";
 import { LiveRuns, registerViewer, RUN_ENTRY_TYPE } from "./viewer.ts";
 
 const COLLAPSED_ITEM_COUNT = 10;
@@ -77,6 +78,14 @@ const SUBAGENT_GUIDELINES = [
 	"Treat subagent.timeoutMs as a supervision checkpoint, not merely a runtime limit; set it to when control should return for progress review. After a timeout: (1) resume the same session only to request a concise progress report covering completed work, current step, blockers, and proposed next action; do not ask it to continue in that turn; (2) once the report returns, decide whether to resume the child and steer any further work based on that report.",
 	"Prefer subagent.resume whenever the child's accumulated context remains useful, including for answers, corrections, or follow-up.",
 ];
+
+const CODEMODE_SUBAGENT_GUIDANCE = [
+	'Delegate isolated, parallel, or context-heavy tasks to separate resumable Pi sessions via `codemode` (`tools.subagent` and `tools.subagent_models`; call `await api("subagent", "subagent_models")` for exact signatures).',
+	"- Give each child a self-contained task with relevant context, constraints, and expected output; fan out independent children with `Promise.all` / `Promise.allSettled` inside one script and partition write work so children do not edit the same files.",
+	"- Compose `tools.subagent` with other tools and JS (filtering, slicing, branching, chaining, or resuming on structured results) to keep intermediate traffic out of your context.",
+	"- Treat `timeoutMs` as a supervision checkpoint: on timeout, resume the returned `session` only to request a concise progress report (completed work, current step, blockers, proposed next action) before deciding whether to continue.",
+	"- Prefer `resume` whenever a child's accumulated context remains useful.",
+].join("\n");
 
 // ── Rendering ────────────────────────────────────────────────────────────────────────────────────
 
@@ -186,12 +195,38 @@ export default function (pi: ExtensionAPI) {
 		pi.registerTool(tool);
 	};
 	const readPolicy = () => parsePolicy((pi.getSettings() as { subagent?: unknown }).subagent);
+	const exposure = resolveExposure((pi.getSettings?.() as { subagent?: unknown } | undefined)?.subagent);
 	registerViewer(pi, { runs, toolDefinitions });
 	registerModelsCommand(pi);
+
+	// In codemode-only mode, a child granted recursive delegation (`tools: ["+subagent"]`) receives
+	// `--tools ...,subagent`, which activates it directly on startup. Deactivate it while keeping it
+	// registered with `exposure: "codemode"` so the child also calls it only through codemode.
+	pi.on("session_start", () => {
+		if (exposure !== "codemode" || !process.env[CHILD_ENV_VAR]) return;
+		const active = pi.getActiveTools();
+		if (!active.includes("codemode")) return;
+		const filtered = active.filter((name) => !INTERNAL_TOOL_NAMES.has(name));
+		if (filtered.length !== active.length) pi.setActiveTools(filtered);
+	});
+
+	// In codemode-only mode, keep delegation salient and surface the key supervision rules without
+	// paying full tool-schema overhead on every turn.
+	pi.on("before_agent_start", (event) => {
+		if (exposure !== "codemode") return;
+		const selected = event.systemPromptOptions.selectedTools ?? pi.getActiveTools();
+		const canCallViaCodemode =
+			selected.includes("codemode") &&
+			!selected.includes("subagent") &&
+			pi.getAllTools().some((tool) => tool.name === "subagent");
+		if (canCallViaCodemode) event.systemPromptOptions.sections.subagent = CODEMODE_SUBAGENT_GUIDANCE;
+		else delete event.systemPromptOptions.sections.subagent;
+	});
 
 	registerTool({
 		name: "subagent_models",
 		label: "Subagent Models",
+		exposure,
 		description: "List the child models and thinking levels subagent accepts, the subagent defaults, and optional benchmark scores per level. No child is started.",
 		promptSnippet: "List model and thinking values accepted by subagent",
 		parameters: Type.Object({}),
@@ -215,6 +250,7 @@ export default function (pi: ExtensionAPI) {
 	registerTool({
 		name: "subagent",
 		label: "Subagent",
+		exposure,
 		description: "Run one task in a separate Pi session and return its final or partial response with a session path that can be resumed.",
 		promptSnippet: "Run a task in a separate resumable Pi session",
 		promptGuidelines: SUBAGENT_GUIDELINES,

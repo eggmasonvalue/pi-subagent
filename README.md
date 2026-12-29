@@ -266,7 +266,7 @@ return runs.map((run) => `## ${run.label} (${run.status})\n${run.output}`).join(
 
 Only what the script returns reaches the parent model. Each child still persists its session and appears in `/subagents`, and the codemode row shows the script's calls.
 
-With `codemode.mode: "only"` in Pi's settings, `subagent` is reachable only through scripts. The supervision guidance travels with the tool's declaration either way.
+To hide `subagent` and `subagent_models` from direct tool declarations while keeping your other tools direct, set `"exposure": "codemode"` under `"subagent"` in `settings.json` (default `"direct"`). When `codemode` is active, both tools are exposed only through `codemode` scripts and a compact `<subagent>` prompt section keeps delegation and supervision guidance visible without paying full tool-schema overhead on every turn. (With `codemode.mode: "only"` in Pi's settings, all active tools are hidden behind scripts.)
 
 ## Models and benchmark-informed selection
 
@@ -344,6 +344,7 @@ You can also edit the `subagent` key directly in Pi's `settings.json` (`~/.pi/ag
 
 | Field | Meaning |
 |---|---|
+| `exposure` | Tool exposure for `subagent` and `subagent_models`: `"direct"` (default) or `"codemode"` (callable only from `codemode` scripts, with a compact `<subagent>` system-prompt cue while `codemode` is active). |
 | `models` | Permitted child models, keyed by exact `provider/id`. Omit it to permit any model Pi accepts. |
 | `models[id].thinking` | Permitted thinking levels. Pi's model metadata narrows them to the levels the model supports. Omit it to permit every supported level. |
 | `models[id].description` | Guidance shown to the parent by `subagent_models`. |

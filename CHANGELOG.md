@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.2.0] - 2026-12-29
+
+### Added
+
+- Optional `subagent.exposure` setting (`"direct"` | `"codemode"`, default `"direct"`) in `settings.json`. When set to `"codemode"`, `subagent` and `subagent_models` register with `exposure: "codemode"` (omitted from direct tool schemas), inject a compact `<subagent>` system-prompt section while `codemode` is active and `subagent` is registered, and keep recursive children (`tools: ["+subagent"]`) codemode-only when `codemode` is active. Default `"direct"` behavior is unchanged.
+
 ## [3.1.3] - 2026-12-29
 
 ### Changed
