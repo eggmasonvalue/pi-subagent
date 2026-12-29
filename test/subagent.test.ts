@@ -46,6 +46,7 @@ test("registers two codemode-ready tools with parent guidance and the human-only
   assert.ok(tools[0].outputSchema.properties.models);
   assert.ok(tools[1].promptGuidelines.some((line: string) => line.includes("supervision checkpoint")));
   assert.ok(tools[1].promptGuidelines.some((line: string) => line.includes("Promise.all")));
+  assert.ok(tools[1].promptGuidelines.some((line: string) => line.includes("compose tools.subagent")));
   assert.deepEqual(tools[1].parameters.properties.thinking.enum, ["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
   assert.equal(Value.Check(tools[1].parameters, { task: "valid", thinking: "high" }), true);
   assert.equal(Value.Check(tools[1].parameters, { task: "valid", thinking: "invalid" }), false);

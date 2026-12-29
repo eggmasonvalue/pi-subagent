@@ -73,6 +73,7 @@ const ModelsOutput = Type.Object({
 const SUBAGENT_GUIDELINES = [
 	"Give each subagent a self-contained task with relevant context, constraints, and the required output.",
 	"Run independent subagents concurrently, as sibling calls or with Promise.all in codemode; partition write work so children do not edit the same files.",
+	"In codemode, compose tools.subagent with other tools and code (fan-out, filtering, branching, chaining, or resuming on structured results) to build multi-step workflows while keeping intermediate traffic out of your context.",
 	"Treat subagent.timeoutMs as a supervision checkpoint, not merely a runtime limit; set it to when control should return for progress review. After a timeout: (1) resume the same session only to request a concise progress report covering completed work, current step, blockers, and proposed next action; do not ask it to continue in that turn; (2) once the report returns, decide whether to resume the child and steer any further work based on that report.",
 	"Prefer subagent.resume whenever the child's accumulated context remains useful, including for answers, corrections, or follow-up.",
 ];

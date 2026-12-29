@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.1.3] - 2026-12-29
+
+### Changed
+
+- Added a concise `subagent` prompt guideline highlighting that `tools.subagent` can be composed with other tools and code inside `codemode` (fan-out, filtering, branching, chaining, or resuming on structured results) while keeping intermediate traffic out of the parent context.
+
 ## [3.1.2] - 2026-12-05
 
 ### Fixed
