@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.2.1] - 2026-12-29
+
+### Fixed
+
+- Deferred `pi.getSettings()` lookup for `subagent.exposure` from extension load time to `session_start` (Pi forbids calling action methods while loading extensions). Tools register with default `"direct"` exposure at load time and switch to `"codemode"` on `session_start` when configured.
+
 ## [3.2.0] - 2026-12-29
 
 ### Added
