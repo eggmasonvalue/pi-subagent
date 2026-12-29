@@ -14,6 +14,7 @@ const CHILD_SYSTEM_GUIDANCE =
 	"Work independently on the delegated task. If you cannot proceed reliably without clarification, a decision, or missing information, stop and return the precise question or blocker to your supervisor. Do not guess or wait. Your supervisor can resume this session with an answer.";
 const METADATA_SUFFIX = ".subagent.json";
 export const INTERNAL_TOOL_NAMES = new Set(["subagent", "subagent_models"]);
+export const CHILD_ENV_VAR = "PI_SUBAGENT_CHILD";
 
 export interface RunConfig {
 	cwd: string;
@@ -373,7 +374,12 @@ export async function runChild(request: RunRequest, dependencies: RunDependencie
 
 	result.exitCode = await new Promise<number>((resolve) => {
 		const invocation = (dependencies.invoke ?? piInvocation)(args);
-		const proc = spawn(invocation.command, invocation.args, { cwd: config.cwd, shell: false, stdio: ["pipe", "pipe", "pipe"] });
+		const proc = spawn(invocation.command, invocation.args, {
+			cwd: config.cwd,
+			env: { ...process.env, [CHILD_ENV_VAR]: "1" },
+			shell: false,
+			stdio: ["pipe", "pipe", "pipe"],
+		});
 		const decoder = new StringDecoder("utf8");
 		let buffer = "";
 		let timer: ReturnType<typeof setTimeout> | undefined;
