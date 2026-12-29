@@ -195,25 +195,37 @@ export default function (pi: ExtensionAPI) {
 		pi.registerTool(tool);
 	};
 	const readPolicy = () => parsePolicy((pi.getSettings() as { subagent?: unknown }).subagent);
-	const exposure = resolveExposure((pi.getSettings?.() as { subagent?: unknown } | undefined)?.subagent);
+	const readExposure = () => resolveExposure((pi.getSettings() as { subagent?: unknown }).subagent);
 	registerViewer(pi, { runs, toolDefinitions });
 	registerModelsCommand(pi);
 
-	// In codemode-only mode, a child granted recursive delegation (`tools: ["+subagent"]`) receives
-	// `--tools ...,subagent`, which activates it directly on startup. Deactivate it while keeping it
-	// registered with `exposure: "codemode"` so the child also calls it only through codemode.
+	// `pi.getSettings()` is an action method and cannot be called during extension load.
+	// Tools register with default `"direct"` exposure at load time and switch to `"codemode"` on
+	// `session_start` when configured (which also keeps recursive children codemode-only).
 	pi.on("session_start", () => {
-		if (exposure !== "codemode" || !process.env[CHILD_ENV_VAR]) return;
-		const active = pi.getActiveTools();
-		if (!active.includes("codemode")) return;
-		const filtered = active.filter((name) => !INTERNAL_TOOL_NAMES.has(name));
-		if (filtered.length !== active.length) pi.setActiveTools(filtered);
+		const exposure = readExposure();
+		for (const def of Object.values(toolDefinitions)) {
+			if ((def.exposure ?? "direct") !== exposure) {
+				registerTool({ ...def, exposure });
+			}
+		}
+		if (exposure === "codemode") {
+			const active = pi.getActiveTools();
+			const keepDirectInChildWithoutCodemode = Boolean(process.env[CHILD_ENV_VAR]) && !active.includes("codemode");
+			if (!keepDirectInChildWithoutCodemode) {
+				const filtered = active.filter((name) => !INTERNAL_TOOL_NAMES.has(name));
+				if (filtered.length !== active.length) pi.setActiveTools(filtered);
+			}
+		}
 	});
 
 	// In codemode-only mode, keep delegation salient and surface the key supervision rules without
 	// paying full tool-schema overhead on every turn.
 	pi.on("before_agent_start", (event) => {
-		if (exposure !== "codemode") return;
+		if (readExposure() !== "codemode") {
+			delete event.systemPromptOptions.sections.subagent;
+			return;
+		}
 		const selected = event.systemPromptOptions.selectedTools ?? pi.getActiveTools();
 		const canCallViaCodemode =
 			selected.includes("codemode") &&
@@ -226,7 +238,7 @@ export default function (pi: ExtensionAPI) {
 	registerTool({
 		name: "subagent_models",
 		label: "Subagent Models",
-		exposure,
+		exposure: "direct",
 		description: "List the child models and thinking levels subagent accepts, the subagent defaults, and optional benchmark scores per level. No child is started.",
 		promptSnippet: "List model and thinking values accepted by subagent",
 		parameters: Type.Object({}),
@@ -250,7 +262,7 @@ export default function (pi: ExtensionAPI) {
 	registerTool({
 		name: "subagent",
 		label: "Subagent",
-		exposure,
+		exposure: "direct",
 		description: "Run one task in a separate Pi session and return its final or partial response with a session path that can be resumed.",
 		promptSnippet: "Run a task in a separate resumable Pi session",
 		promptGuidelines: SUBAGENT_GUIDELINES,

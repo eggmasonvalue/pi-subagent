@@ -55,51 +55,77 @@ test("registers two codemode-ready tools with parent guidance and the human-only
   assert.equal(Value.Check(tools[1].parameters, { task: "valid", resume: "" }), false);
 });
 
-test("exposure: codemode registers codemode-only tools, injects prompt guidance when callable, and keeps recursive children codemode-only", () => {
+test("exposure: codemode defers settings lookup to session_start, switches exposure, injects prompt guidance, and keeps recursive children codemode-only", () => {
   const makeHarness = (opts: {
     settings?: Record<string, unknown>;
     activeTools?: string[];
     allTools?: string[];
   }) => {
-    const tools: any[] = [];
+    const tools = new Map<string, any>();
     const handlers = new Map<string, Array<(...args: any[]) => any>>();
-    let active = [...(opts.activeTools ?? ["read", "bash", "codemode"])];
+    let active = [...(opts.activeTools ?? ["read", "bash", "codemode", "subagent_models", "subagent"])];
     const all = opts.allTools ?? ["read", "bash", "codemode", "subagent", "subagent_models"];
+    let bound = false;
+    const assertBound = () => {
+      if (!bound) throw new Error("Extension runtime not initialized. Action methods cannot be called during extension loading.");
+    };
     const pi = {
-      getSettings: () => opts.settings ?? {},
-      registerTool: (tool: any) => tools.push(tool),
+      getSettings: () => {
+        assertBound();
+        return opts.settings ?? {};
+      },
+      registerTool: (tool: any) => tools.set(tool.name, tool),
       registerCommand() {},
-      getActiveTools: () => [...active],
+      getActiveTools: () => {
+        assertBound();
+        return [...active];
+      },
       setActiveTools: (next: string[]) => {
+        assertBound();
         active = [...next];
       },
-      getAllTools: () => all.map((name) => ({ name })),
+      getAllTools: () => {
+        assertBound();
+        return all.map((name) => ({ name }));
+      },
       on: (event: string, fn: (...args: any[]) => any) => {
         const list = handlers.get(event) ?? [];
         list.push(fn);
         handlers.set(event, list);
       },
     };
+    // Must not call any action methods during extension loading.
     registerSubagent(pi as any);
+    bound = true;
     const emit = (event: string, payload?: any) => {
       for (const fn of handlers.get(event) ?? []) fn(payload, { sessionManager: undefined });
     };
     return { tools, emit, getActive: () => [...active] };
   };
 
-  // Direct mode (default) never mutates sections or active tools.
+  // Direct mode (default) keeps direct exposure and never mutates sections or active tools.
   {
-    const h = makeHarness({ settings: {}, activeTools: ["read", "codemode", "subagent"] });
-    assert.deepEqual(h.tools.map((t) => t.exposure), ["direct", "direct"]);
+    const h = makeHarness({ settings: {}, activeTools: ["read", "codemode", "subagent_models", "subagent"] });
+    h.emit("session_start");
+    assert.equal(h.tools.get("subagent_models").exposure, "direct");
+    assert.equal(h.tools.get("subagent").exposure, "direct");
+    assert.deepEqual(h.getActive(), ["read", "codemode", "subagent_models", "subagent"]);
     const sections: Record<string, string> = {};
-    h.emit("before_agent_start", { systemPromptOptions: { selectedTools: ["read", "codemode", "subagent"], sections } });
+    h.emit("before_agent_start", { systemPromptOptions: { selectedTools: h.getActive(), sections } });
     assert.deepEqual(sections, {});
   }
 
-  // Codemode exposure injects <subagent> only when codemode is active, subagent is registered, and not directly active.
+  // Codemode exposure re-registers as codemode and deactivates direct tools on session_start,
+  // then injects <subagent> only when codemode is active, subagent is registered, and not directly active.
   {
-    const h = makeHarness({ settings: { subagent: { exposure: "codemode" } }, activeTools: ["read", "codemode"] });
-    assert.deepEqual(h.tools.map((t) => t.exposure), ["codemode", "codemode"]);
+    const h = makeHarness({
+      settings: { subagent: { exposure: "codemode" } },
+      activeTools: ["read", "codemode", "subagent_models", "subagent"],
+    });
+    h.emit("session_start");
+    assert.equal(h.tools.get("subagent_models").exposure, "codemode");
+    assert.equal(h.tools.get("subagent").exposure, "codemode");
+    assert.deepEqual(h.getActive(), ["read", "codemode"]);
 
     const sections: Record<string, string> = {};
     h.emit("before_agent_start", { systemPromptOptions: { selectedTools: ["read", "codemode"], sections } });
@@ -121,23 +147,16 @@ test("exposure: codemode registers codemode-only tools, injects prompt guidance 
       activeTools: ["read", "codemode"],
       allTools: ["read", "codemode"],
     });
+    h.emit("session_start");
     const sections: Record<string, string> = {};
     h.emit("before_agent_start", { systemPromptOptions: { selectedTools: ["read", "codemode"], sections } });
     assert.equal(sections.subagent, undefined);
   }
 
   // Recursive child with PI_SUBAGENT_CHILD=1 deactivates direct subagent when codemode is active,
-  // but leaves it direct if codemode is absent, and leaves top-level overrides untouched.
+  // but leaves it direct if codemode is absent.
   const prevChildEnv = process.env[CHILD_ENV_VAR];
   try {
-    delete process.env[CHILD_ENV_VAR];
-    const topLevel = makeHarness({
-      settings: { subagent: { exposure: "codemode" } },
-      activeTools: ["read", "codemode", "subagent"],
-    });
-    topLevel.emit("session_start");
-    assert.deepEqual(topLevel.getActive(), ["read", "codemode", "subagent"]);
-
     process.env[CHILD_ENV_VAR] = "1";
     const childWithCodemode = makeHarness({
       settings: { subagent: { exposure: "codemode" } },
