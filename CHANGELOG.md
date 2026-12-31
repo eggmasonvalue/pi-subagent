@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.3.1] - 2026-12-31
+
+### Changed
+
+- `/subagents` session picker now refreshes live while open (event-driven via `LiveRuns` plus a 1s elapsed-time tick while any child is running), keeps selection pinned by session file across updates, and re-reads fresh child state on confirm.
+- `/subagents` transcript viewer now delegates tool call rendering directly to Pi's native `ToolExecutionComponent` (showing the command/args and compact preview by default; press `Ctrl+O` to expand).
+
 ## [3.3.0] - 2026-12-31
 
 ### Added
