@@ -93,6 +93,9 @@ export function renderFrontierChart(data: FrontierChartData): string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pi Subagent — Model &amp; Thinking Frontier</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <!-- PROPOSAL_START -->
 <script id="proposal" type="application/json">
 {}
@@ -112,6 +115,8 @@ export function renderFrontierChart(data: FrontierChartData): string {
   --bad: #f85149;
   --grid: rgba(139, 148, 158, 0.16);
   --shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  --font-sans: "Inter", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Code", SFMono-Regular, Menlo, Consolas, monospace;
 }
 @media (prefers-color-scheme: light) {
   :root {
@@ -134,11 +139,14 @@ body {
   padding: 20px clamp(16px, 3vw, 36px) 48px;
   background: var(--bg);
   color: var(--text);
-  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font: 14px/1.5 var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 .wrap { max-width: 1120px; margin: 0 auto; }
 header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
-h1 { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -0.01em; }
+h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.02em; }
 .subtitle { color: var(--muted); font-size: 13px; }
 .toolbar {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
@@ -146,7 +154,7 @@ h1 { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -0.01em; }
 }
 .btn-group { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 button, .chip {
-  font: inherit; font-size: 12px; color: var(--text);
+  font: inherit; font-size: 12px; font-weight: 500; color: var(--text);
   background: var(--surface); border: 1px solid var(--border);
   border-radius: 6px; padding: 4px 10px; cursor: pointer;
   display: inline-flex; align-items: center; gap: 6px;
@@ -162,9 +170,9 @@ button.active { background: var(--surface-2); border-color: var(--accent); color
 }
 .chart-box { position: relative; }
 svg { display: block; width: 100%; height: auto; overflow: visible; }
-.axis-label { fill: var(--muted); font-size: 11px; }
-.tick-label { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
-.pt-label { font-size: 11px; font-weight: 600; paint-order: stroke; stroke: var(--surface); stroke-width: 3.5px; pointer-events: none; }
+.axis-label { fill: var(--muted); font-family: var(--font-sans); font-size: 11px; font-weight: 500; }
+.tick-label { fill: var(--muted); font-family: var(--font-mono); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.pt-label { font-family: var(--font-mono); font-size: 10.5px; font-weight: 500; paint-order: stroke; stroke: var(--surface); stroke-width: 3.5px; stroke-linejoin: round; pointer-events: none; }
 .legend-row {
   display: flex; flex-wrap: wrap; gap: 14px; align-items: center;
   margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border);
@@ -183,8 +191,8 @@ svg { display: block; width: 100%; height: auto; overflow: visible; }
   font-size: 12px; max-width: 320px; transition: opacity .08s;
 }
 .tooltip.show { opacity: 1; }
-.tooltip .tt-title { font-weight: 650; margin-bottom: 3px; }
-.tooltip .tt-meta { color: var(--muted); font-variant-numeric: tabular-nums; }
+.tooltip .tt-title { font-weight: 600; margin-bottom: 3px; }
+.tooltip .tt-meta { color: var(--muted); font-family: var(--font-mono); font-size: 11px; font-variant-numeric: tabular-nums; }
 .tooltip .tt-note { margin-top: 4px; color: var(--text); }
 .banner {
   border-left: 3px solid var(--accent); background: var(--surface-2);
@@ -192,7 +200,7 @@ svg { display: block; width: 100%; height: auto; overflow: visible; }
 }
 .banner.error { border-left-color: var(--bad); color: var(--bad); }
 .banner .defaults { margin-top: 6px; font-size: 12px; color: var(--muted); }
-.banner code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--text); }
+.banner code { font-family: var(--font-mono); font-size: 11.5px; color: var(--text); }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
 .card {
   background: var(--surface-2); border: 1px solid var(--border);
@@ -200,10 +208,10 @@ svg { display: block; width: 100%; height: auto; overflow: visible; }
 }
 .card.removed { opacity: 0.65; border-style: dashed; }
 .card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px; margin-bottom: 6px; }
-.card-title { font-weight: 650; display: inline-flex; align-items: center; gap: 7px; }
+.card-title { font-weight: 600; letter-spacing: -0.01em; display: inline-flex; align-items: center; gap: 7px; }
 .card-provider { font-size: 11px; color: var(--muted); font-weight: 500; }
 .badge {
-  font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px;
+  font-size: 11px; font-weight: 500; padding: 1px 7px; border-radius: 999px;
   border: 1px solid var(--border); color: var(--muted); white-space: nowrap;
 }
 .badge.add { color: var(--good); border-color: var(--good); }
@@ -212,13 +220,13 @@ svg { display: block; width: 100%; height: auto; overflow: visible; }
 .desc { margin: 4px 0 8px; font-size: 13px; color: var(--muted); }
 .pills { display: flex; flex-wrap: wrap; gap: 6px; }
 .pill {
-  font-size: 12px; font-variant-numeric: tabular-nums;
+  font-family: var(--font-mono); font-size: 11.5px; font-variant-numeric: tabular-nums;
   padding: 2px 8px; border-radius: 6px; border: 1px solid var(--border);
   background: var(--surface);
 }
 .pill.add { border-color: var(--good); color: var(--good); }
 .pill.drop { border-color: var(--bad); color: var(--bad); text-decoration: line-through; opacity: 0.8; }
-.pill.def { border-color: var(--accent); font-weight: 650; }
+.pill.def { border-color: var(--accent); font-weight: 600; }
 details summary { cursor: pointer; font-weight: 600; color: var(--muted); user-select: none; }
 table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 12px; font-variant-numeric: tabular-nums; }
 th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
