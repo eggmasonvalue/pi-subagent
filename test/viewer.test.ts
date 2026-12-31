@@ -93,7 +93,7 @@ test("transcript renders a child session, strips terminal sequences, and tails a
     line({ type: "session", version: 3, id: "s", timestamp: now, cwd: directory }),
     line({ type: "message", id: "u1", parentId: null, timestamp: now, message: { role: "user", content: "inspect the repo", timestamp: Date.now() } }),
     line({ type: "message", id: "a1", parentId: "u1", timestamp: now, message: { role: "assistant", content: [{ type: "toolCall", id: "t1", name: "bash", arguments: { command: "ls" } }], provider: "p", model: "m", api: "openai-responses", usage, stopReason: "toolUse", timestamp: Date.now() } }),
-    line({ type: "message", id: "r1", parentId: "a1", timestamp: now, message: { role: "toolResult", toolCallId: "t1", toolName: "bash", content: [{ type: "text", text: "\x1b]133;A\x07README.md" }], isError: false, timestamp: Date.now(), durationMs: 1200 } }),
+    line({ type: "message", id: "r1", parentId: "a1", timestamp: now, message: { role: "toolResult", toolCallId: "t1", toolName: "bash", content: [{ type: "text", text: `\x1b]133;A\x07README.md\n${Array.from({ length: 12 }, (_, i) => `line-${i + 2}`).join("\n")}` }], isError: false, timestamp: Date.now(), durationMs: 1200 } }),
   ].join(""));
 
   const runs = new LiveRuns();
@@ -110,14 +110,16 @@ test("transcript renders a child session, strips terminal sequences, and tails a
   const first = transcript.render(100).join("\n");
   assert.match(first, /scout/);
   assert.match(first, /inspect the repo/);
-  assert.match(first, /bash · output hidden/);
+  assert.match(first, /\$ ls/);
+  assert.match(first, /line-13/);
   assert.doesNotMatch(first, /README\.md/);
   assert.match(first, /still thinking/);
-  assert.match(first, /ctrl\+o toggle tool output/);
+  assert.doesNotMatch(first, /\x1b\]/);
+  assert.match(first, /Took 1\.2s/);
+  assert.match(first, /ctrl\+o expand/);
   transcript.handleInput("\x0f");
   const expanded = transcript.render(100).join("\n");
   assert.match(expanded, /README\.md/);
-  assert.match(expanded, /Took 1\.2s/);
   assert.doesNotMatch(expanded, /\x1b\]/);
   transcript.handleInput("\x0f");
   assert.doesNotMatch(transcript.render(100).join("\n"), /README\.md/);
@@ -129,4 +131,57 @@ test("transcript renders a child session, strips terminal sequences, and tails a
   const second = transcript.render(100).join("\n");
   assert.match(second, /found the readme/);
   assert.doesNotMatch(second, /still thinking/);
+});
+
+test("picker refreshes live on run updates and keeps selection pinned by session file", (t) => {
+  initTheme(undefined, false);
+  const runs = new LiveRuns();
+  const branch: any[] = [
+    callsEntry(["script"], "codemode"),
+    runEntry("2026-01-01T00:00:00Z", { sessionFile: "/done.jsonl", label: "done-child", endedAt: 1000 }),
+  ];
+  runs.update("script/1", result({ sessionFile: "/one.jsonl", label: "one", exitCode: -1 }));
+
+  let renders = 0;
+  let picked: string | undefined;
+  const tui: any = { terminal: { rows: 40 }, requestRender() { renders++; } };
+  const theme: any = { fg: (_color: string, text: string) => text, bold: (text: string) => text };
+  const keybindings: any = { getKeys: () => [] };
+
+  const picker = new __testing.Picker(
+    () => __testing.listChildren(branch, runs),
+    runs,
+    tui,
+    theme,
+    keybindings,
+    (file) => { picked = file; },
+  );
+  t.after(() => picker.dispose());
+
+  // Initial order: [one (running), done-child]. Move selection down to done-child.
+  assert.match(picker.render(100).join("\n"), /⏳ one[\s\S]*✓ done-child/);
+  picker.handleInput("\x1b[B"); // Down arrow
+
+  // A second child spawns above done-child; picker refreshes and stays pinned on done-child.
+  const rendersBefore = renders;
+  runs.update("script/2", result({ sessionFile: "/two.jsonl", label: "two", exitCode: -1 }));
+  assert.ok(renders > rendersBefore);
+  assert.match(picker.render(100).join("\n"), /⏳ two/);
+
+  // First child finishes; entry is persisted before runs.end(), matching index.ts.
+  branch.push(runEntry("2026-01-01T00:01:00Z", { sessionFile: "/one.jsonl", label: "one", endedAt: 2000 }));
+  runs.end("script/1");
+  const afterFinish = picker.render(100).join("\n");
+  assert.match(afterFinish, /✓ one/);
+  assert.match(afterFinish, /⏳ two/);
+
+  // Confirming still selects done-child despite list mutations above it.
+  picker.handleInput("\r");
+  assert.equal(picked, "/done.jsonl");
+
+  // Disposing stops further refreshes on run updates.
+  picker.dispose();
+  const rendersAfterDispose = renders;
+  runs.end("script/2");
+  assert.equal(renders, rendersAfterDispose);
 });

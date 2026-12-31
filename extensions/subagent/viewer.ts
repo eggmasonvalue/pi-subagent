@@ -198,7 +198,6 @@ class Transcript implements Component {
 	private readonly tools: Record<string, ToolDefinition<any, any>>;
 	private offset = 0;
 	private expanded = false;
-	private readonly toolNames = new Map<Component, string>();
 	private follow = true;
 	private scroll = 0;
 	private layout = { lines: 0, viewport: 1, prompts: [] as number[] };
@@ -228,7 +227,7 @@ class Transcript implements Component {
 		this.hints = hints(keybindings, [
 			[["tui.select.up", "tui.select.down", "tui.select.pageUp", "tui.select.pageDown"], "home/end scroll"],
 			[["tui.altScreen.previousPrompt", "tui.altScreen.nextPrompt"], "prompts"],
-			[["app.tools.expand"], "toggle tool output"],
+			[["app.tools.expand"], "expand"],
 			[["tui.select.confirm"], "copy open command"],
 			[["tui.select.cancel"], "close"],
 		]);
@@ -311,7 +310,6 @@ class Transcript implements Component {
 					const row = new ToolExecutionComponent(part.name, part.id, part.arguments, { showImages: false }, this.tools[part.name], this.tui, this.cwd);
 					row.setArgsComplete();
 					row.markExecutionStarted();
-					this.toolNames.set(row, part.name);
 					this.body.addChild(row);
 					if (message.stopReason === "aborted" || message.stopReason === "error") {
 						row.updateResult({ content: [{ type: "text", text: message.errorMessage || message.stopReason }], isError: true });
@@ -354,12 +352,7 @@ class Transcript implements Component {
 		const prompts: number[] = [];
 		for (const component of this.body.children) {
 			if (component instanceof UserMessageComponent) prompts.push(lines.length);
-			const toolName = this.toolNames.get(component);
-			if (!this.expanded && toolName !== undefined) {
-				lines.push(theme.fg("dim", `  ${stripTerminalSequences(toolName)} · output hidden`));
-			} else {
-				lines.push(...component.render(width));
-			}
+			lines.push(...component.render(width));
 		}
 		const partial = this.child.running ? (this.child.result.partialText ?? "").trim() : "";
 		if (partial) lines.push(...new Markdown(partial, 1, 0, getMarkdownTheme()).render(width));
@@ -411,36 +404,100 @@ function setExpanded(component: Component, expanded: boolean): void {
 	(component as { setExpanded?: (value: boolean) => void }).setExpanded?.(expanded);
 }
 
-function pickChild(ctx: ExtensionContext, children: Child[]): Promise<string | undefined> {
-	return ctx.ui.custom<string | undefined>((tui, theme, keybindings, done) => {
-		const list = new SelectList(
-			children.map((child) => ({
-				value: child.sessionFile,
-				label: `${statusIcon(child, theme)} ${childName(child)}`,
-				description: summaryLine(child.result),
-			})),
-			Math.min(children.length, 12),
-			getSelectListTheme(),
-		);
-		list.onSelect = (item) => done(item.value);
-		list.onCancel = () => done(undefined);
-		const container = new Container();
-		container.addChild(new Text(theme.fg("accent", theme.bold("Subagents on this branch")), 0, 0));
-		container.addChild(list);
-		container.addChild(new Text(theme.fg("dim", hints(keybindings, [
+class Picker implements Component {
+	private list!: SelectList;
+	private ticker?: ReturnType<typeof setInterval>;
+	private readonly unsubscribe: () => void;
+	private readonly header: Text;
+	private readonly footer: Text;
+	private readonly getChildren: () => Child[];
+	private readonly tui: TUI;
+	private readonly theme: Theme;
+	private readonly done: (sessionFile: string | undefined) => void;
+
+	constructor(
+		getChildren: () => Child[],
+		runs: LiveRuns,
+		tui: TUI,
+		theme: Theme,
+		keybindings: KeybindingsManager,
+		done: (sessionFile: string | undefined) => void,
+	) {
+		this.getChildren = getChildren;
+		this.tui = tui;
+		this.theme = theme;
+		this.done = done;
+		this.header = new Text(theme.fg("accent", theme.bold("Subagents on this branch")), 0, 0);
+		this.footer = new Text(theme.fg("dim", hints(keybindings, [
 			[["tui.select.up", "tui.select.down"], "navigate"],
 			[["tui.select.confirm"], "open"],
 			[["tui.select.cancel"], "close"],
-		])), 0, 0));
-		return {
-			render: (width: number) => container.render(width),
-			invalidate: () => container.invalidate(),
-			handleInput(data: string) {
-				list.handleInput(data);
-				tui.requestRender();
-			},
-		};
-	});
+		])), 0, 0);
+		this.rebuild();
+		this.unsubscribe = runs.subscribe(() => this.refresh());
+	}
+
+	dispose(): void {
+		this.unsubscribe();
+		if (this.ticker) {
+			clearInterval(this.ticker);
+			this.ticker = undefined;
+		}
+	}
+
+	private rebuild(selectedFile?: string): void {
+		const children = this.getChildren();
+		const list = new SelectList(
+			children.map((child) => ({
+				value: child.sessionFile,
+				label: `${statusIcon(child, this.theme)} ${childName(child)}`,
+				description: summaryLine(child.result),
+			})),
+			Math.min(Math.max(children.length, 1), 12),
+			getSelectListTheme(),
+		);
+		list.onSelect = (item) => this.done(item.value);
+		list.onCancel = () => this.done(undefined);
+		if (selectedFile) {
+			const index = children.findIndex((child) => child.sessionFile === selectedFile);
+			if (index >= 0) list.setSelectedIndex(index);
+		}
+		this.list = list;
+
+		const anyRunning = children.some((child) => child.running);
+		if (anyRunning && !this.ticker) {
+			this.ticker = setInterval(() => this.refresh(), 1000);
+		} else if (!anyRunning && this.ticker) {
+			clearInterval(this.ticker);
+			this.ticker = undefined;
+		}
+	}
+
+	private refresh(): void {
+		this.rebuild(this.list.getSelectedItem()?.value);
+		this.tui.requestRender();
+	}
+
+	render(width: number): string[] {
+		return [...this.header.render(width), ...this.list.render(width), ...this.footer.render(width)];
+	}
+
+	invalidate(): void {
+		this.header.invalidate();
+		this.list.invalidate();
+		this.footer.invalidate();
+	}
+
+	handleInput(data: string): void {
+		this.list.handleInput(data);
+		this.tui.requestRender();
+	}
+}
+
+function pickChild(ctx: ExtensionContext, runs: LiveRuns): Promise<string | undefined> {
+	return ctx.ui.custom<string | undefined>(
+		(tui, theme, keybindings, done) => new Picker(() => listChildren(ctx.sessionManager.getBranch(), runs), runs, tui, theme, keybindings, done),
+	);
 }
 
 export function registerViewer(pi: ExtensionAPI, deps: ViewerDeps): void {
@@ -473,8 +530,8 @@ export function registerViewer(pi: ExtensionAPI, deps: ViewerDeps): void {
 			let child = wanted ? children.find((candidate) => candidate.label === wanted) : undefined;
 			if (wanted && !child) ctx.ui.notify(`No subagent labelled "${wanted}" on this branch.`, "warning");
 			if (!child) {
-				const file = await pickChild(ctx, children);
-				child = children.find((candidate) => candidate.sessionFile === file);
+				const file = await pickChild(ctx, deps.runs);
+				if (file) child = listChildren(ctx.sessionManager.getBranch(), deps.runs).find((candidate) => candidate.sessionFile === file);
 			}
 			if (!child) return;
 
@@ -495,4 +552,4 @@ export function registerViewer(pi: ExtensionAPI, deps: ViewerDeps): void {
 	});
 }
 
-export const __testing = { listChildren, branchOf, Transcript };
+export const __testing = { listChildren, branchOf, Transcript, Picker };
