@@ -14,6 +14,9 @@ const CHILD_SYSTEM_GUIDANCE =
 	"Work independently on the delegated task. If you cannot proceed reliably without clarification, a decision, or missing information, stop and return the precise question or blocker to your supervisor. Do not guess or wait. Your supervisor can resume this session with an answer.";
 const METADATA_SUFFIX = ".subagent.json";
 export const INTERNAL_TOOL_NAMES = new Set(["subagent", "subagent_models"]);
+export const BUILTIN_TOOL_NAMES = new Set(["read", "bash", "powershell", "edit", "write", "grep", "find", "ls"]);
+export const RESOURCE_MODES = ["default", "none"] as const;
+export type ResourceMode = (typeof RESOURCE_MODES)[number];
 export const CHILD_ENV_VAR = "PI_SUBAGENT_CHILD";
 
 export interface RunConfig {
@@ -21,6 +24,7 @@ export interface RunConfig {
 	model?: string;
 	thinking?: ThinkingLevel;
 	tools: string[];
+	resources?: ResourceMode;
 }
 
 interface ChildMetadata extends RunConfig {
@@ -121,7 +125,12 @@ export function readChildMetadata(sessionFile: string): ChildMetadata {
 	} catch {
 		throw new Error(`Subagent runtime metadata not found or invalid: ${file}`);
 	}
-	if (value?.version !== 2 || typeof value.cwd !== "string" || !Array.isArray(value.tools)) {
+	if (
+		value?.version !== 2 ||
+		typeof value.cwd !== "string" ||
+		!Array.isArray(value.tools) ||
+		(value.resources !== undefined && value.resources !== "default" && value.resources !== "none")
+	) {
 		throw new Error(`Invalid subagent runtime metadata: ${file}`);
 	}
 	const string = (field: unknown) => (typeof field === "string" ? field : undefined);
@@ -132,6 +141,7 @@ export function readChildMetadata(sessionFile: string): ChildMetadata {
 		model: string(value.model),
 		thinking: string(value.thinking) as ThinkingLevel | undefined,
 		tools: value.tools.filter((tool): tool is string => typeof tool === "string"),
+		...(value.resources === "none" ? { resources: "none" as const } : {}),
 	};
 }
 
@@ -298,9 +308,14 @@ export async function runChild(request: RunRequest, dependencies: RunDependencie
 	const sessionDir = path.join(dependencies.agentDir ?? getAgentDir(), "sessions", "subagent", runId);
 	if (!resume) await fs.promises.mkdir(sessionDir, { recursive: true });
 
-	const args = ["--mode", "json", "-p", ...(resume ? ["--session", resume] : ["--session-dir", sessionDir])];
+	const args = ["--mode", "json", "-p", "--no-themes", "--offline", ...(resume ? ["--session", resume] : ["--session-dir", sessionDir])];
 	if (config.model) args.push("--model", config.model);
 	if (config.thinking) args.push("--thinking", config.thinking);
+	if (config.resources === "none") {
+		args.push("--no-skills", "--no-extensions", "--no-context-files", "--no-mcp", "--no-prompt-templates", "--no-approve");
+	} else if (config.tools.length === 0) {
+		args.push("--no-mcp");
+	}
 	args.push(...(config.tools.length ? ["--tools", config.tools.join(",")] : ["--no-tools"]));
 	if (config.tools.some((tool) => INTERNAL_TOOL_NAMES.has(tool))) args.push("--extension", path.join(import.meta.dirname, "index.ts"));
 	args.push("--append-system-prompt", CHILD_SYSTEM_GUIDANCE);

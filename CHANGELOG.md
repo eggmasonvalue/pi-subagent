@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.3.0] - 2026-12-31
+
+### Added
+
+- Optional `resources` parameter (`"default"` | `"none"`, default `"default"`) on fresh `subagent` calls. Passing `"none"` skips Pi resource discovery (`--no-skills`, `--no-extensions`, `--no-context-files`, `--no-mcp`, `--no-prompt-templates`, `--no-approve`) for faster, lower-token fan-out workers, blind reviews, and clean-room runs. Omitted `tools` inherits only Pi's built-in tools, explicit extension/MCP tools fail fast (except `subagent`/`subagent_models`), and the setting is persisted in `.subagent.json` and replayed on `resume`.
+
+### Changed
+
+- Headless child processes now always pass `--no-themes` and `--offline`, and pass `--no-mcp` when `tools` is `[]`.
+- Upgraded `/subagent-models` frontier chart typography (`Inter` + `JetBrains Mono` with graceful offline system fallbacks) and refreshed `docs/frontier-chart.png`.
+- Restructured documentation: tightened `README.md` into a high-signal thesis and primitive overview and moved full model/benchmark policy and reference/architecture details into `docs/models.md` and `docs/reference.md`.
+
 ## [3.2.1] - 2026-12-29
 
 ### Fixed

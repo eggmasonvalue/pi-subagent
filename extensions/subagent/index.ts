@@ -4,6 +4,7 @@ import { type Component, Container, Markdown, Spacer, Text } from "@earendil-wor
 import { type Static, Type } from "typebox";
 import { readBenchmarks } from "./benchmarks.ts";
 import {
+	BUILTIN_TOOL_NAMES,
 	CHILD_ENV_VAR,
 	finalText,
 	formatDuration,
@@ -12,6 +13,8 @@ import {
 	INTERNAL_TOOL_NAMES,
 	modelFacingResult,
 	readChildMetadata,
+	RESOURCE_MODES,
+	type ResourceMode,
 	resolveResumePath,
 	resultOutput,
 	type RunConfig,
@@ -39,9 +42,13 @@ const SubagentParams = Type.Object({
 	model: Type.Optional(Type.String({ minLength: 1, description: "Fresh child only. provider/id from subagent_models; omit for the configured subagent default." })),
 	thinking: Type.Optional(stringEnum(THINKING_LEVELS, "Fresh child only. A thinking level subagent_models lists for the model; omit for the configured subagent default.")),
 	tools: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { uniqueItems: true, description: "Fresh child only. Omit to inherit the parent's active tools except subagent and subagent_models; [] disables tools; plain names are the child's exact tool set; a list of only +name/-name entries adds to or removes from the inherited set. Add subagent only when the child must delegate further." })),
+	resources: Type.Optional(stringEnum(
+		RESOURCE_MODES,
+		'Fresh child only. "none" skips Pi resource discovery (skills, extensions, AGENTS.md, MCP, .pi/)—use for fast bulk fan-out or unbiased runs; restricts tools to built-ins (plus subagent). Defaults to "default".',
+	)),
 	cwd: Type.Optional(Type.String({ minLength: 1, description: "Working directory for a fresh child. Defaults to the parent cwd." })),
 	timeoutMs: Type.Optional(Type.Integer({ minimum: 1, description: "Supervision checkpoint in milliseconds. On expiry, stops the child and returns any assistant text already emitted plus its resumable session when available." })),
-	resume: Type.Optional(Type.String({ minLength: 1, description: "Exact absolute session path returned by an earlier subagent call. Cannot be combined with label, model, thinking, tools, or cwd." })),
+	resume: Type.Optional(Type.String({ minLength: 1, description: "Exact absolute session path returned by an earlier subagent call. Cannot be combined with label, model, thinking, tools, resources, or cwd." })),
 });
 
 const SubagentOutput = Type.Object({
@@ -171,19 +178,44 @@ function renderCatalog(catalog: Catalog, expanded: boolean, theme: Theme): Compo
 
 // ── Tools ────────────────────────────────────────────────────────────────────────────────────────
 
+const isAvailableWithoutResources = (tool: string) => BUILTIN_TOOL_NAMES.has(tool) || INTERNAL_TOOL_NAMES.has(tool);
+
+function assertAvailableWithoutResources(names: readonly string[]): void {
+	const unavailable = names.filter((name) => !isAvailableWithoutResources(name));
+	if (unavailable.length === 0) return;
+	throw new Error(
+		`resources: "none" skips extensions and MCP, so these tools are unavailable: ${unavailable.join(", ")}. Use built-in tools (${[...BUILTIN_TOOL_NAMES].join(", ")}), [], or subagent.`,
+	);
+}
+
 /** Resolve inherited tools: omitted inherits, plain names replace, only +name/-name entries adjust (like Pi's --tools). */
-function resolveChildTools(inherited: readonly string[], requested: readonly string[] | undefined): string[] {
-	if (!requested) return [...inherited];
+function resolveChildTools(
+	inherited: readonly string[],
+	requested: readonly string[] | undefined,
+	resources: ResourceMode = "default",
+): string[] {
+	const base = resources === "none" ? inherited.filter((name) => BUILTIN_TOOL_NAMES.has(name)) : inherited;
+	if (!requested) return [...base];
 	const modifiers = requested.filter((entry) => /^[+-]/.test(entry));
-	if (modifiers.length === 0) return [...new Set(requested)];
+	if (modifiers.length === 0) {
+		const resolved = [...new Set(requested)];
+		if (resources === "none") assertAvailableWithoutResources(resolved);
+		return resolved;
+	}
 	if (modifiers.length < requested.length) throw new Error("`tools` must be either plain tool names or only +name/-name entries, not a mix.");
-	const tools = new Set(inherited);
+	const tools = new Set(base);
+	const added: string[] = [];
 	for (const entry of modifiers) {
 		const name = entry.slice(1);
 		if (!name) throw new Error(`Invalid tools entry "${entry}".`);
-		if (entry[0] === "+") tools.add(name);
-		else tools.delete(name);
+		if (entry[0] === "+") {
+			added.push(name);
+			tools.add(name);
+		} else {
+			tools.delete(name);
+		}
 	}
+	if (resources === "none") assertAvailableWithoutResources(added);
 	return [...tools];
 }
 
@@ -276,7 +308,7 @@ export default function (pi: ExtensionAPI) {
 			let label = params.label;
 			let resume: string | undefined;
 			if (params.resume) {
-				if (params.label || params.model || params.thinking || params.tools || params.cwd) {
+				if (params.label || params.model || params.thinking || params.tools || params.resources || params.cwd) {
 					throw new Error("A resumed subagent accepts only task, resume, and timeoutMs; it keeps its original label and runtime configuration. Start a fresh child to change them.");
 				}
 				resume = resolveResumePath(params.resume);
@@ -289,10 +321,12 @@ export default function (pi: ExtensionAPI) {
 				label = savedLabel;
 			} else {
 				const inherited = pi.getActiveTools().filter((name) => !INTERNAL_TOOL_NAMES.has(name));
+				const resources: ResourceMode = params.resources ?? "default";
 				config = {
 					cwd: path.resolve(params.cwd ?? ctx.cwd),
 					...resolveFresh(policy, { model: params.model, thinking: params.thinking }, ctx.modelRegistry),
-					tools: resolveChildTools(inherited, params.tools),
+					tools: resolveChildTools(inherited, params.tools, resources),
+					...(resources === "none" ? { resources } : {}),
 				};
 			}
 
@@ -336,8 +370,9 @@ export default function (pi: ExtensionAPI) {
 		renderCall(args, theme) {
 			const preview = args.task.length > 72 ? `${args.task.slice(0, 72)}…` : args.task;
 			const identity = args.label ?? (args.resume ? "resume" : "child");
+			const resources = args.resources === "none" ? ` ${theme.fg("dim", "[no resources]")}` : "";
 			const timeout = args.timeoutMs ? ` ${theme.fg("dim", `[⏱ ${formatDuration(args.timeoutMs)}]`)}` : "";
-			return new Text(`${theme.fg("toolTitle", theme.bold("subagent "))}${theme.fg("accent", identity)}${timeout}\n  ${theme.fg("dim", preview)}`, 0, 0);
+			return new Text(`${theme.fg("toolTitle", theme.bold("subagent "))}${theme.fg("accent", identity)}${resources}${timeout}\n  ${theme.fg("dim", preview)}`, 0, 0);
 		},
 		renderResult(toolResult, { expanded }, theme, context) {
 			const result = (toolResult.details as { result?: SubagentResult } | undefined)?.result;

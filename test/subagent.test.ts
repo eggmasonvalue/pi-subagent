@@ -43,15 +43,19 @@ test("registers two codemode-ready tools with parent guidance and the human-only
   assert.deepEqual(tools.map((tool) => tool.name), ["subagent_models", "subagent"]);
   assert.deepEqual(tools.map((tool) => tool.exposure), ["direct", "direct"]);
   assert.deepEqual(commands, ["subagents", "subagent-models"]);
-  assert.deepEqual(Object.keys(tools[1].parameters.properties), ["task", "label", "model", "thinking", "tools", "cwd", "timeoutMs", "resume"]);
+  assert.deepEqual(Object.keys(tools[1].parameters.properties), ["task", "label", "model", "thinking", "tools", "resources", "cwd", "timeoutMs", "resume"]);
   assert.deepEqual(Object.keys(tools[1].outputSchema.properties), ["status", "output", "error", "label", "session", "contextTokens", "contextWindow"]);
   assert.ok(tools[0].outputSchema.properties.models);
   assert.ok(tools[1].promptGuidelines.some((line: string) => line.includes("supervision checkpoint")));
   assert.ok(tools[1].promptGuidelines.some((line: string) => line.includes("Promise.all")));
   assert.ok(tools[1].promptGuidelines.some((line: string) => line.includes("compose tools.subagent")));
   assert.deepEqual(tools[1].parameters.properties.thinking.enum, ["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
+  assert.deepEqual(tools[1].parameters.properties.resources.enum, ["default", "none"]);
   assert.equal(Value.Check(tools[1].parameters, { task: "valid", thinking: "high" }), true);
   assert.equal(Value.Check(tools[1].parameters, { task: "valid", thinking: "invalid" }), false);
+  assert.equal(Value.Check(tools[1].parameters, { task: "valid", resources: "default" }), true);
+  assert.equal(Value.Check(tools[1].parameters, { task: "valid", resources: "none" }), true);
+  assert.equal(Value.Check(tools[1].parameters, { task: "valid", resources: "invalid" }), false);
   assert.equal(Value.Check(tools[1].parameters, { task: "valid", resume: "" }), false);
 });
 
@@ -260,6 +264,81 @@ test("recursive delegation is loaded only when explicitly requested", async (t) 
   assert.equal(args[args.indexOf("--tools") + 1], "subagent");
 });
 
+test("headless children pass --no-themes/--offline, skip MCP on --no-tools, and persist resources: none across resume", async (t) => {
+  let defaultArgs: string[] = [];
+  await run(t, { task: "finish" }, (childArgs) => {
+    defaultArgs = childArgs;
+    return invocation(childArgs);
+  });
+  assert.ok(defaultArgs.includes("--no-themes"));
+  assert.ok(defaultArgs.includes("--offline"));
+  for (const flag of ["--no-skills", "--no-extensions", "--no-context-files", "--no-mcp", "--no-prompt-templates", "--no-approve"]) {
+    assert.equal(defaultArgs.includes(flag), false, `default run should not include ${flag}`);
+  }
+
+  let noToolsArgs: string[] = [];
+  await run(t, { config: { cwd: process.cwd(), tools: [] }, task: "finish" }, (childArgs) => {
+    noToolsArgs = childArgs;
+    return invocation(childArgs);
+  });
+  assert.ok(noToolsArgs.includes("--no-tools"));
+  assert.ok(noToolsArgs.includes("--no-mcp"));
+  assert.equal(noToolsArgs.includes("--no-skills"), false);
+
+  let cleanArgs: string[] = [];
+  const first = await run(
+    t,
+    { config: { cwd: process.cwd(), tools: ["read", "subagent"], resources: "none" }, task: "finish" },
+    (childArgs) => {
+      cleanArgs = childArgs;
+      return invocation(childArgs);
+    },
+  );
+  for (const flag of ["--no-themes", "--offline", "--no-skills", "--no-extensions", "--no-context-files", "--no-mcp", "--no-prompt-templates", "--no-approve"]) {
+    assert.ok(cleanArgs.includes(flag), `resources: none run should include ${flag}`);
+  }
+  assert.ok(cleanArgs.includes("--extension"), "explicit subagent extension still loads with --no-extensions");
+  assert.equal(cleanArgs[cleanArgs.indexOf("--tools") + 1], "read,subagent");
+
+  const saved = readChildMetadata(first.sessionFile!);
+  assert.equal(saved.resources, "none");
+
+  let resumedArgs: string[] = [];
+  const { version: _, label: __, ...resumeConfig } = saved;
+  await run(t, { config: resumeConfig, task: "continue", resume: first.sessionFile }, (childArgs) => {
+    resumedArgs = childArgs;
+    return invocation(childArgs);
+  });
+  for (const flag of ["--no-skills", "--no-extensions", "--no-context-files", "--no-mcp", "--no-prompt-templates", "--no-approve"]) {
+    assert.ok(resumedArgs.includes(flag), `resumed resources: none child should replay ${flag}`);
+  }
+
+  // Invalid resources value in saved metadata is rejected; legacy v2 metadata without resources stays valid.
+  const metaFile = `${first.sessionFile!}.subagent.json`;
+  const parsed = JSON.parse(fs.readFileSync(metaFile, "utf8"));
+  delete parsed.resources;
+  fs.writeFileSync(metaFile, JSON.stringify(parsed));
+  assert.equal(readChildMetadata(first.sessionFile!).resources, undefined);
+
+  fs.writeFileSync(metaFile, JSON.stringify({ ...parsed, resources: "bogus" }));
+  assert.throws(() => readChildMetadata(first.sessionFile!), /Invalid subagent runtime metadata/);
+});
+
+test("resume rejects resources alongside other fresh-only parameters", async () => {
+  const tools: any[] = [];
+  registerSubagent({
+    registerTool: (tool: any) => tools.push(tool),
+    registerCommand() {},
+    getSettings: () => ({}),
+    on() {},
+  } as any);
+  const subagent = tools.find((tool) => tool.name === "subagent");
+  await assert.rejects(
+    () => subagent.execute("call-1", { task: "continue", resume: "/tmp/nonexistent.jsonl", resources: "none" }, undefined, undefined, { cwd: process.cwd(), modelRegistry: { getAll: () => [] } }),
+    /accepts only task, resume, and timeoutMs/,
+  );
+});
+
 test("live tool execution events and the session path surface while running", async (t) => {
   const states: string[][] = [];
   const sessions: (string | undefined)[] = [];
@@ -289,14 +368,24 @@ test("task text is transported over stdin and UTF-8 chunks are decoded safely", 
 });
 
 test("tools inherit, replace, or adjust the inherited set", () => {
-  const inherited = ["read", "bash", "edit"];
+  const inherited = ["read", "bash", "edit", "codemode", "todo"];
   const resolve = __testing.resolveChildTools;
   assert.deepEqual(resolve(inherited, undefined), inherited);
   assert.deepEqual(resolve(inherited, []), []);
   assert.deepEqual(resolve(inherited, ["read", "read"]), ["read"]);
-  assert.deepEqual(resolve(inherited, ["-bash", "+subagent"]), ["read", "edit", "subagent"]);
+  assert.deepEqual(resolve(inherited, ["-bash", "+subagent"]), ["read", "edit", "codemode", "todo", "subagent"]);
   assert.throws(() => resolve(inherited, ["read", "-bash"]), /not a mix/);
   assert.throws(() => resolve(inherited, ["+"]), /Invalid tools entry/);
+
+  // resources: "none" restricts inherited defaults to built-ins and rejects explicit extension/MCP tools.
+  assert.deepEqual(resolve(inherited, undefined, "none"), ["read", "bash", "edit"]);
+  assert.deepEqual(resolve(inherited, [], "none"), []);
+  assert.deepEqual(resolve(inherited, ["read", "grep", "subagent"], "none"), ["read", "grep", "subagent"]);
+  assert.deepEqual(resolve(inherited, ["-bash", "+subagent"], "none"), ["read", "edit", "subagent"]);
+  assert.deepEqual(resolve(inherited, ["-codemode"], "none"), ["read", "bash", "edit"]);
+  assert.throws(() => resolve(inherited, ["read", "codemode"], "none"), /unavailable: codemode/);
+  assert.throws(() => resolve(inherited, ["mcp__browse__*"], "none"), /unavailable: mcp__browse__\*/);
+  assert.throws(() => resolve(inherited, ["+codemode"], "none"), /unavailable: codemode/);
 });
 
 test("durations and elapsed badges are compact", () => {
